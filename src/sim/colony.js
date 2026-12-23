@@ -83,7 +83,7 @@ export class Colony {
   /* ================= 初始化 ================= */
   seed(workerCount = 240, droneCount = 16) {
     // 核群只有几张已造好的脾，其余还是光秃秃的巢础，得靠工蜂自己泌蜡造出来
-    this.comb.seed(0.30);
+    this.comb.seed(0.52);
     const census = this.comb.census();
     this.honey = census.honeyG;
     this.pollen = census.pollenG;
@@ -187,12 +187,14 @@ export class Colony {
         this.bees.splice(i, 1);
       }
     }
+    this.separate(dt);
     // 舞者名单只保留正在跳的（有的蜜蜂会因天黑、遇险等原因中途离场）
     for (const d of this.dancers) {
       if (d.dead || d.removed || d.state !== S.DANCE) this.dancers.delete(d);
     }
     this.updateWildDrones(dt, ctx);
     if (this.threat) this.updateThreat(dt);
+    if (this.swarmState === 'clustered') this.swarmReal = (this.swarmReal || 0) + dt;
     this.trembleSignal = Math.max(0, this.trembleSignal - dt * 0.12);
     this.alarm = Math.max(0, this.alarm - dt * 0.05);
 
@@ -204,6 +206,43 @@ export class Colony {
       const dh = 0.2;
       this.hourAcc -= dh;
       this.slowTick(dh);
+    }
+  }
+
+  /** 起落板上的站位：在候选点里挑离同伴最远的，守卫与扇风蜂才会散开成一排排 */
+  boardSpot(bee, halfW, z0, z1) {
+    const h = this.hive, out = new THREE.Vector3(), c = new THREE.Vector3(); let best = -1;
+    const others = [];
+    for (const b of this.bees) if (b !== bee && !b.dead) { const s = b.state === S.FAN ? b.fanSpot : b.state === S.GUARD ? b.guardSpot : null; if (s) others.push(s); }
+    for (let k = 0; k < 12; k++) {
+      c.set(h.entrancePos.x + rng.range(-halfW, halfW), h.landingPos.y - 0.42, h.entrancePos.z + rng.range(z0, z1));
+      let d = 99; for (const o of others) d = Math.min(d, o.distanceTo(c));
+      if (d > best) { best = d; out.copy(c); }
+    }
+    return out;
+  }
+
+  /** 同一脾面上的蜜蜂互相让位：身体不会叠进身体里 */
+  separate(dt) {
+    const grid = this._grid || (this._grid = new Map()), C = 3.2; grid.clear();
+    for (const b of this.bees) {
+      if (b.dead || b.flying || (b.outside && !b.piloted) || b.removed || (b.piloted && !b.danceInfo) || b.state === S.GUARD || b.state === S.FAN || b.state === S.ENTER || b.state === S.CLUSTER) continue;
+      const k = (b.faceComb * 2 + (b.faceDir > 0 ? 1 : 0)) * 1e6 + (Math.floor((b.pos.x + 60) / C)) * 1000 + Math.floor(b.pos.y / C);
+      b._gk = k; const l = grid.get(k); if (l) l.push(b); else grid.set(k, [b]);
+    }
+    const push = Math.min(1, dt * 5);
+    for (const list of grid.values()) for (const a of list) {
+      const anchored = a.piloted || a.state === S.WORK || a.state === S.DANCE || a.caste === CASTE.QUEEN;
+      if (anchored) continue;
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+        const l = grid.get(a._gk + i * 1000 + j); if (!l) continue;
+        for (const b of l) {
+          if (a === b || a.partner === b) continue;
+          const dx = a.pos.x - b.pos.x, dy = a.pos.y - b.pos.y, d = Math.hypot(dx, dy), dancer = b.piloted || b.state === S.DANCE, R = b.piloted ? 3.2 : dancer ? 2.9 : b.caste === CASTE.QUEEN ? 2.7 : 2.15;
+          if (d >= R) continue; const f = (R - d) * push * 0.5 / Math.max(d, 0.05);
+          a.pos.x += (d < 0.05 ? Math.cos(a.phase) * 0.1 : dx * f); a.pos.y += (d < 0.05 ? Math.sin(a.phase) * 0.1 : dy * f);
+        }
+      }
     }
   }
 
@@ -346,7 +385,7 @@ export class Colony {
   updateAging(dh) {
     const dd = dh / 24;
     for (const b of this.bees) {
-      if (b.dead) continue;
+      if (b.dead || b.piloted) continue;      // 玩家附身期间不会老死
       b.age += dd;
       if (b.caste === CASTE.QUEEN) {
         if (b.virgin && b.age > MATING.virginFlightAgeMax + 10 && !b.mated) {
@@ -546,7 +585,7 @@ export class Colony {
     // 早春每晚都会结团散团，逐次播报会把日志刷屏，故限制播报频率
     if (this.clustering !== wasCluster && this.simDays - (this._clusterLogAt ?? -9) > 2.5) {
       this._clusterLogAt = this.simDays;
-      if (this.clustering) this.log('气温跌破 13 °C，蜂群在子脾中央抱成蜂球，靠震颤维持核心温度', 'hl');
+      if (this.clustering) this.log('气温跌破 8 °C，蜂群在子脾中央抱成蜂球，靠震颤维持核心温度', 'hl');
       else this.log('气温回升，蜂团散开，工蜂重新爬满巢脾');
     }
     this.clusterRadius = clamp(6 + Math.sqrt(pop) * 0.62, 8, 26);
@@ -891,7 +930,7 @@ export class Colony {
 
     const workers = [];
     for (const b of this.bees) {
-      if (b.dead || b.caste !== CASTE.WORKER) continue;
+      if (b.dead || b.caste !== CASTE.WORKER || b._leaving) continue;
       workers.push(b);
       counts[b.task] = (counts[b.task] || 0) + 1;
     }
@@ -1000,7 +1039,9 @@ export class Colony {
       if (this.comb.queenCells.length === 0 && this.swarmTimer > 3) this.swarmState = 'none';
     } else if (this.swarmState === 'clustered') {
       this.swarmTimer += dh / 24;
-      if (this.swarmTimer > 0.12) {
+      this.swarmReal = (this.swarmReal || 0);
+      if (this.swarmTimer > 0.12 && this.swarmReal > 45) {
+        this.swarmReal = 0;
         this.swarmState = 'none';
         for (const b of this.swarmBees || []) { b.removed = true; }
         this.swarmBees = null;
@@ -1022,7 +1063,8 @@ export class Colony {
     // 老王在飞走前几天就被工蜂"减食"以便飞得动
     if (this.queen) { this.queen._leaving = true; leaving.push(this.queen); this.queen = null; }
     for (const b of leaving) {
-      b.setState(S.RETURN);
+      if (b.cell >= 0) { this.comb.reserved[b.cell] = -1; b.cell = -1; }
+      b.setState(S.SWARM);
       b.removed = false;
       b.swarming = true;
     }
@@ -1031,12 +1073,15 @@ export class Colony {
     this.swarmTimer = 0;
     this.stats.swarms++;
     this.log(`分蜂！老蜂王带着约 ${leaving.length} 只工蜂涌出巢门，在附近结成蜂团`, 'big');
-    // 蜂团挂在附近的树枝上
-    const cx = 320, cy = 210, cz = 300;
-    for (const b of leaving) {
-      const a = rng.next() * TAU, r = Math.pow(rng.next(), 0.4) * 26;
-      b._swarmPt = new THREE.Vector3(cx + Math.cos(a) * r, cy - Math.abs(rng.gauss(0, 12)), cz + Math.sin(a) * r * 0.7);
-    }
+    // 蜂团挂在附近的树枝上：一颗倒垂的水滴，蜜蜂铺满表面
+    const c = this.swarmAnchor || new THREE.Vector3(320, 210, 300), N = leaving.length, L = 5 + Math.sqrt(N) * 1.12;
+    leaving.forEach((b, i) => {
+      const t = (i + 0.5) / N, a = i * 2.39996, r = L * 0.40 * Math.pow(Math.sin(Math.pow(t, 0.7) * Math.PI * 0.93 + 0.12), 0.85) * (i % 3 === 0 ? 0.62 : rng.range(0.90, 1.05));
+      b._swarmPt = new THREE.Vector3(c.x + Math.cos(a) * r, c.y - 1 - t * L, c.z + Math.sin(a) * r);
+      b._swarmN = new THREE.Vector3(Math.cos(a), t > 0.8 ? -(t - 0.8) * 4 : 0, Math.sin(a)).normalize();
+      b._swarmPhase = undefined; b._swirl = undefined;
+    });
+    this.swarmTimer = 0;
   }
 
   /* ================= 雄蜂集结区 =================
@@ -1095,7 +1140,7 @@ export class Colony {
     t.pos.addScaledVector(t.vel, dt);
     // 抓捕落单的工蜂
     if (d < 60 && rng.chance(dt * 0.25)) {
-      const prey = this.bees.find(b => !b.dead && b.outside && b.pos.distanceTo(t.pos) < 70);
+      const prey = this.bees.find(b => !b.dead && !b.piloted && b.outside && b.pos.distanceTo(t.pos) < 70);
       if (prey) { prey.die(this.ctx, '被胡蜂捕杀'); t.kills++; }
     }
     if (t.hp <= 0) {

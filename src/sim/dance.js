@@ -52,20 +52,20 @@ export class DanceViz {
   constructor(scene) {
     this.scene = scene;
     this.group = new THREE.Group();
-    scene.add(this.group);
+    scene?.add(this.group);
     this.items = [];
     this.enabled = true;
     this.mat = new THREE.MeshBasicMaterial({
-      color: 0xff9422, transparent: true, opacity: 0.92, depthWrite: false
+      color: new THREE.Color(5.2, 1.9, 0.25), transparent: true, opacity: 0.92, depthWrite: false
     });
     this.matRound = new THREE.MeshBasicMaterial({
-      color: 0x7fd8e8, transparent: true, opacity: 0.85, depthWrite: false
+      color: new THREE.Color(0.5, 2.6, 3.4), transparent: true, opacity: 0.85, depthWrite: false
     });
   }
 
   /** 生成一次舞蹈的"8"字轨迹 */
   show(bee, info, env) {
-    if (!this.enabled) return null;
+    if (!this.enabled || !this.scene) return null;
     const pts = [];
     const angle = info.combAngle(env);
     const dir = bee.faceDir;                 // 所在脾面（+1 / −1）
@@ -106,10 +106,10 @@ export class DanceViz {
     }
     // 用有实体粗细的管来画轨迹：WebGL 的线宽恒为 1 像素，太细看不清
     const curve = new THREE.CatmullRomCurve3(pts);
-    const geo = new THREE.TubeGeometry(curve, Math.min(220, pts.length * 2), 0.14, 5, false);
+    const geo = new THREE.TubeGeometry(curve, Math.min(260, pts.length * 3), 0.055, 6, false);
     const line = new THREE.Mesh(geo, info.round ? this.matRound.clone() : this.mat.clone());
     line.position.copy(bee.danceOrigin || bee.pos);
-    line.position.z += dir * 0.45;
+    line.position.z -= dir * 0.50;      // 紧贴房口，蜜蜂走在光迹之上
     this.group.add(line);
     const item = { line, life: 0, max: 4.2, bee };
     this.items.push(item);

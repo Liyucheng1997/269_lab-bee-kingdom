@@ -28,7 +28,7 @@ export const S = {
   FLOWER: 'flower', FEED: 'feed', RETURN: 'return', LAND: 'land', ENTER: 'enter',
   UNLOAD: 'unload', RECEIVE: 'receive', FAN: 'fan', GUARD: 'guard',
   CLUSTER: 'cluster', ORIENT: 'orient', MATING: 'mating', DCA: 'dca',
-  CARRY: 'carry', DEAD: 'dead', PIPE: 'pipe', EMERGE: 'emerge', FIGHT: 'fight'
+  CARRY: 'carry', SWARM: 'swarm', PILOT: 'pilot', DEAD: 'dead', PIPE: 'pipe', EMERGE: 'emerge', FIGHT: 'fight'
 };
 
 let NEXT_ID = 1;
@@ -208,6 +208,7 @@ export class Bee {
     this.wear = clamp(this.age / (this.lifespan * 0.9), 0, 1) * 0.75;
 
     if (this.dead) { this.updateDead(dt, ctx); return; }
+    if (this.state === S.PILOT) return;            // 正由玩家亲自操控
 
     switch (this.caste) {
       case CASTE.QUEEN: this.updateQueen(dt, ctx); break;
@@ -221,18 +222,21 @@ export class Bee {
     this.flying = false;
     if (this.carriedBy) return;         // 正被清尸蜂搬运
     // 尸体落到箱底或地面
-    const floorY = ctx.hive.inside(this.pos) ? HIVE.origin[1] + 0.6 : this.groundY(ctx);
+    const floorY = ctx.hive.inside(this.pos) ? HIVE.origin[1] + 0.45 : this.groundY(ctx);
     if (this.pos.y > floorY) {
       this.vel.y -= 240 * dt;
       this.pos.addScaledVector(this.vel, dt);
       if (this.pos.y <= floorY) { this.pos.y = floorY; this.vel.set(0, 0, 0); }
     }
     // 侧躺
-    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, this.phase, Math.PI * 0.5));
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, this.phase, Math.PI * 0.86));
     this.quat.slerp(q, clamp(dt * 3, 0, 1));
   }
 
-  groundY() { return 0.6; }
+  groundY(ctx) { return ctx.flora.ground(this.pos.x, this.pos.z) + 0.4; }
+
+  /** 飞行时的安全高度：地面起伏之上 */
+  overGround(ctx, x, z, h) { return Math.max(ctx.flora.ground(x, z), ctx.flora.ground(this.pos.x, this.pos.z)) + h; }
 
   /* ================= 工蜂 ================= */
   updateWorker(dt, ctx) {
@@ -275,6 +279,7 @@ export class Bee {
       case S.GUARD: this.stGuard(dt, ctx); break;
       case S.FIGHT: this.stFight(dt, ctx); break;
       case S.CARRY: this.stCarry(dt, ctx); break;
+      case S.SWARM: this.stSwarm(dt, ctx); break;
       default: this.setState(S.IDLE); break;
     }
   }
@@ -283,7 +288,7 @@ export class Bee {
     return this.state === S.DEPART || this.state === S.SEARCH || this.state === S.FLOWER ||
            this.state === S.FEED || this.state === S.RETURN || this.state === S.LAND ||
            this.state === S.ORIENT || this.state === S.DCA || this.state === S.MATING ||
-           this.state === S.TAKEOFF;
+           this.state === S.TAKEOFF || this.state === S.SWARM || this.state === S.PILOT;
   }
 
   /* ---------- 待命：按职务寻找活干 ---------- */
@@ -575,8 +580,10 @@ export class Bee {
                           (off.z ?? off.z) + rng.range(-p.radius, p.radius));
     }
     _t.copy(this.tripTarget);
-    _t.y = 60 + Math.sin(this.stateT * 1.2) * 18;
-    if (this.flyTo(_t, dt, 40)) {
+    _t.y = this.overGround(ctx, _t.x, _t.z, 72) + Math.sin(this.stateT * 1.2) * 18;
+    // 只看水平距离：树冠上的花比航线高得多
+    this.flyTo(_t, dt, 12);
+    if (Math.hypot(_t.x - this.pos.x, _t.z - this.pos.z) < 40) {
       const f = ctx.flora.pickFlower(p, this.pos, this.id);
       if (f) { this.flower = f; f.occupied = this.id; this.setState(S.FLOWER); }
       else this.setState(S.RETURN);
@@ -587,7 +594,7 @@ export class Bee {
   /* ---------- 侦察 ---------- */
   stSearch(dt, ctx) {
     _t.copy(this.tripTarget);
-    _t.y = 70 + Math.sin(this.stateT * 0.9) * 26;
+    _t.y = this.overGround(ctx, _t.x, _t.z, 80) + Math.sin(this.stateT * 0.9) * 26;
     const near = this.flyTo(_t, dt, 45);
     // 沿途扫描：蜜蜂靠颜色与气味发现花丛，几十米外就能锁定一片盛开的蜜源
     for (const p of ctx.flora.patches) {
@@ -613,10 +620,11 @@ export class Bee {
   stFlowerApproach(dt, ctx) {
     const f = this.flower;
     if (!f) { this.setState(S.RETURN); return; }
-    _t.set(f.x, f.headY + 2.6, f.z);
-    if (this.flyTo(_t, dt, 2.4, 78)) {
+    // 先悬停在花的上方，再垂直落下
+    ctx.flora.headPos(f, _t); _t.y += this.pos.distanceTo(_t) > 9 ? 6 : 1.4;
+    if (this.flyTo(_t, dt, 1.9, 78)) {
       this.setState(S.FEED);
-      this.feedTime = rng.range(1.2, 3.0);
+      this.feedTime = rng.range(2.6, 5.5);
     }
     if (this.stateT > 12) { if (f) f.occupied = null; this.setState(S.RETURN); }
   }
@@ -626,10 +634,14 @@ export class Bee {
     const f = this.flower;
     if (!f) { this.setState(S.RETURN); return; }
     // 停在花上，头钻进花冠，六足抱住花盘
-    _t.set(f.x, f.headY + 0.55, f.z);
-    this.pos.lerp(_t, clamp(dt * 8, 0, 1));
-    _f.set(Math.cos(this.phase), -0.75, Math.sin(this.phase));
-    this.orient(_f, UP, dt, 5);
+    // 六足踏在花盘上，随花一起在风里摇，边吸蜜边慢慢转着身子
+    const up = f.n || UP;
+    ctx.flora.headPos(f, _t); _t.addScaledVector(up, 0.60);
+    const a = this.phase + this.stateT * 0.5, rr = f.patch.spec.headR * 0.16;
+    _t.x += Math.cos(a) * rr; _t.z += Math.sin(a) * rr;
+    this.pos.lerp(_t, clamp(dt * 9, 0, 1));
+    _f.set(-Math.sin(a), 0, Math.cos(a)); _f.addScaledVector(up, -_f.dot(up) - 0.10);
+    this.orient(_f, up, dt, 6);
     this.flying = false;
     this.vel.set(0, 0, 0);
 
@@ -908,9 +920,7 @@ export class Bee {
   stFan(dt, ctx) {
     const hive = ctx.hive, colony = ctx.colony;
     if (this.onEnter() || !this.fanSpot) {
-      this.fanSpot = new THREE.Vector3(
-        hive.entrancePos.x + rng.range(-9, 9), hive.entrancePos.y + 0.4,
-        hive.entrancePos.z + rng.range(1, 9));
+      this.fanSpot = colony.boardSpot(this, 13, 1.5, 15);
     }
     const d = this.pos.distanceTo(this.fanSpot);
     if (d > 1.2) {
@@ -930,7 +940,7 @@ export class Bee {
     this.orient(_f, UP, dt, 8);
     this.flying = true;               // 借用飞行姿以显示振翅残影
     this.vel.set(0, 0, 0);
-    this.pos.y = damp(this.pos.y, this.fanSpot.y + 0.15, 8, dt);
+    this.pos.y = damp(this.pos.y, this.fanSpot.y, 8, dt);
     colony.fanningNow++;
     if (this.stateT > rng.range(8, 20) || colony.needFanning <= 0) this.setState(S.IDLE);
   }
@@ -942,9 +952,7 @@ export class Bee {
       this.setState(S.FIGHT); return;
     }
     if (this.onEnter() || !this.guardSpot) {
-      this.guardSpot = new THREE.Vector3(
-        hive.entrancePos.x + rng.range(-10, 10), hive.entrancePos.y + 0.4,
-        hive.entrancePos.z + rng.range(1.5, 8));
+      this.guardSpot = colony.boardSpot(this, 26, 2, 21);
     }
     const d = this.pos.distanceTo(this.guardSpot);
     if (d > 1.5) {
@@ -961,7 +969,7 @@ export class Bee {
     }
     // 守卫蜂特有的姿态：前足抬起、触角前伸，检查每一只回巢蜜蜂的气味
     const a = Math.sin(this.stateT * 1.6 + this.phase) * 0.8;
-    _f.set(Math.sin(a) * 0.5, 0.25, 0.85);
+    _f.set(Math.sin(a + this.phase) * 0.9, 0, 0.85);
     this.orient(_f, UP, dt, 4);
     this.flying = false;
     if (rng.chance(dt * 0.06)) this.guardSpot = null;
@@ -1010,6 +1018,31 @@ export class Bee {
       this.carrying = null;
       ctx.colony.stats.removed++;
       this.setState(S.RETURN);
+    }
+  }
+
+  /* ---------- 分蜂：先涌出巢门，再挂到枝头结成一串蜂团 ---------- */
+  stSwarm(dt, ctx) {
+    const hive = ctx.hive, p = this._swarmPt;
+    if (this._swarmPhase === undefined) { this._swarmPhase = 0; this._swarmDelay = rng.range(0, 7); }
+    if (this._swarmPhase === 0) {           // 依次挤出巢门
+      this._swarmDelay -= dt;
+      if (this._swarmDelay > 0) { if (hive.inside(this.pos)) this.wanderComb(dt); return; }
+      _t.copy(hive.approachPos); _t.x += Math.sin(this.phase * 9) * 26; _t.y += Math.cos(this.phase * 7) * 14;
+      if (this.flyTo(_t, dt, 14, 95) || this.stateT > 22) this._swarmPhase = 1;
+    } else if (this._swarmPhase === 1) {    // 在空中盘旋成蜂云，慢慢聚拢
+      this._swirl = (this._swirl || rng.range(4, 12)) - dt;
+      const a = this.stateT * 1.5 + this.phase, r = 34 + 20 * Math.sin(this.phase * 5 + this.stateT);
+      _t.set(p.x + Math.cos(a) * r, p.y + 12 + Math.sin(a * 1.3) * 18, p.z + Math.sin(a) * r);
+      this.flyTo(_t, dt, 4, 90);
+      if (this._swirl < 0) this._swarmPhase = 2;
+    } else if (this._swarmPhase === 2) {
+      if (this.flyTo(p, dt, 1.6, 48)) this._swarmPhase = 3;
+    } else {                                // 一只拉着一只，头朝上挂着
+      this.flying = false; this.vel.set(0, 0, 0);
+      this.pos.lerp(p, clamp(dt * 5, 0, 1));
+      _u.copy(this._swarmN); _f.set(Math.sin(this.phase + this.stateT * .2) * .5, 1, Math.cos(this.phase) * .4);
+      this.orient(_f, _u, dt, 4);
     }
   }
 
@@ -1124,6 +1157,7 @@ export class Bee {
         break;
       }
       case S.MATING: this.stQueenMating(dt, ctx); break;
+      case S.SWARM: this.stSwarm(dt, ctx); break;
       case S.RETURN: {
         if (this.flyTo(ctx.hive.approachPos, dt, 16)) this.setState(S.LAND);
         break;

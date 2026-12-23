@@ -38,10 +38,12 @@ function devShot() {
 }
 
 export default defineConfig({
+  base: './',
   plugins: [devShot()],
   server: {
-    port: 5173,
-    host: '127.0.0.1',
+    port: Number(process.env.PORT) || 5173,
+    strictPort: !!process.env.PORT,
+    host: 'localhost',
     open: false
   },
   build: {

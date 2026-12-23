@@ -4,103 +4,16 @@
  * ============================================================ */
 import * as THREE from 'three';
 import { HIVE } from '../core/config.js';
-import { rng } from '../core/util.js';
-
-function woodMat(color, rough = 0.92) {
-  return new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: 0 });
-}
+import { plank, mergePlanks, woodMaterial } from './wood.js';
 
 export class HiveBody {
   constructor(scene) {
     this.scene = scene;
-    const O = HIVE.origin;
-    const I = HIVE.interior;
-    const t = HIVE.wallT;
-
+    const O = HIVE.origin, I = HIVE.interior, t = HIVE.wallT;
+    const halfX = I.x / 2 + t / 2, halfZ = I.z / 2 + t / 2;
     this.group = new THREE.Group();
     this.group.position.set(O[0], O[1], O[2]);
-    scene.add(this.group);
-
-    const wood = woodMat(0xb99a6b);
-    const woodDark = woodMat(0x8f7147);
-    const woodIn = woodMat(0x6f5636, 0.96);
-
-    const halfX = I.x / 2 + t / 2;
-    const halfZ = I.z / 2 + t / 2;
-
-    // 侧壁 / 后壁
-    const mk = (w, h, d, x, y, z, m, shadow = true) => {
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
-      mesh.position.set(x, y, z);
-      mesh.castShadow = shadow; mesh.receiveShadow = true;
-      this.group.add(mesh);
-      return mesh;
-    };
-
-    mk(t, I.y + t, I.z + t * 2, -halfX, I.y / 2, 0, wood);
-    mk(t, I.y + t, I.z + t * 2, halfX, I.y / 2, 0, wood);
-    mk(I.x + t * 2, I.y + t, t, 0, I.y / 2, -halfZ, woodIn);
-    // 箱底（前缘留出巢门缝）
-    mk(I.x + t * 2, t, I.z + t * 2, 0, -t / 2, 0, woodDark);
-
-    // 前壁：分成巢门上方一大块（默认隐藏）
-    this.frontWall = new THREE.Group();
-    const fw = new THREE.Mesh(
-      new THREE.BoxGeometry(I.x + t * 2, I.y + t - HIVE.entrance.h, t),
-      wood);
-    fw.position.set(0, HIVE.entrance.h + (I.y + t - HIVE.entrance.h) / 2, halfZ);
-    fw.castShadow = true;
-    this.frontWall.add(fw);
-    // 巢门两侧的门挡
-    for (const s of [-1, 1]) {
-      const w = (I.x - HIVE.entrance.w) / 2 + t;
-      const b = new THREE.Mesh(new THREE.BoxGeometry(w, HIVE.entrance.h, t), wood);
-      b.position.set(s * (I.x / 2 + t - w / 2), HIVE.entrance.h / 2, halfZ);
-      b.castShadow = true;
-      this.group.add(b);
-    }
-    this.group.add(this.frontWall);
-    this.frontWall.visible = false;
-
-    // 起落板：蜜蜂降落、守卫蜂列队、扇风蜂扇风的地方
-    const board = new THREE.Mesh(
-      new THREE.BoxGeometry(I.x + t * 2, 1.0, HIVE.landing),
-      woodDark);
-    board.position.set(0, -t / 2 + 0.4, halfZ + HIVE.landing / 2);
-    board.castShadow = true; board.receiveShadow = true;
-    this.group.add(board);
-    // 起落板前缘的斜坡
-    const ramp = new THREE.Mesh(new THREE.BoxGeometry(I.x + t * 2, 0.9, 6), woodDark);
-    ramp.position.set(0, -t / 2 - 0.4, halfZ + HIVE.landing + 2.4);
-    ramp.rotation.x = 0.22;
-    this.group.add(ramp);
-
-    // 箱盖（大盖 + 覆布）
-    const lid = new THREE.Mesh(new THREE.BoxGeometry(I.x + t * 4, 2.2, I.z + t * 4), woodDark);
-    lid.position.set(0, I.y + t + 1.1, 0);
-    lid.castShadow = true;
-    this.group.add(lid);
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(I.x + t * 5, 1.2, I.z + t * 5), woodMat(0x5f6a5a));
-    roof.position.set(0, I.y + t + 2.8, 0);
-    roof.castShadow = true;
-    this.group.add(roof);
-    this.lid = new THREE.Group();
-    this.lid.add(lid, roof);
-    this.group.add(this.lid);
-
-    // 箱架（两条木腿）
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        const leg = new THREE.Mesh(
-          new THREE.BoxGeometry(3.2, HIVE.standH, 3.2), woodMat(0x7a6244));
-        leg.position.set(sx * (I.x / 2 - 2), -t - HIVE.standH / 2, sz * (I.z / 2 - 2));
-        leg.castShadow = true;
-        this.group.add(leg);
-      }
-    }
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(I.x + 6, 2.0, 3), woodMat(0x7a6244));
-    rail.position.set(0, -t - 8, halfZ - 2);
-    this.group.add(rail);
+    if (scene) { scene.add(this.group); this._build(I, t, halfX, halfZ); }
 
     // ---- 关键坐标（世界系） ----
     this.entranceZ = O[2] + halfZ + 0.6;
@@ -124,19 +37,69 @@ export class HiveBody {
     // 蜜蜂六足抓在房口边缘上，体轴中心离房口约 0.6 个单位
     this.faceOffset = HIVE.midribT / 2 + HIVE.cellDepth + 0.62;
 
-    this._makeEntranceMarker();
   }
 
-  _makeEntranceMarker() {
-    // 巢门口一圈磨得发亮的蜂胶痕迹
-    const g = new THREE.PlaneGeometry(HIVE.entrance.w + 6, 8);
-    const m = new THREE.MeshStandardMaterial({
-      color: 0x4a3418, roughness: 0.6, transparent: true, opacity: 0.55
-    });
-    const mesh = new THREE.Mesh(g, m);
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.position.set(0, -HIVE.wallT / 2 + 0.92, HIVE.interior.z / 2 + HIVE.wallT / 2 + 4);
-    this.group.add(mesh);
+  _build(I, t, halfX, halfZ) {
+    const add = (list, mat, parent = this.group) => { const m = new THREE.Mesh(mergePlanks(list), mat); m.castShadow = m.receiveShadow = true; m.customDepthMaterial = mat.userData.depth; parent.add(m); return m; };
+    const wall = woodMaterial({ a: 0x6e4420, b: 0xc28d50, age: .45 }), inner = woodMaterial({ a: 0x4a2c14, b: 0x8f6436, age: .1, wax: 1 }), dark = woodMaterial({ a: 0x3c2817, b: 0x84603a, age: .85, moss: 1 }), roof = woodMaterial({ a: 0x3a2a1c, b: 0x7b5c3e, age: 1, moss: 1 });
+    const W = [], N = [], D = [], n = 4, ph = (I.y + t) / n;
+    for (let i = 0; i < n; i++) {
+      const y = ph * (i + .5), g = .22;
+      for (const s of [-1, 1]) W.push(plank(t, ph - g, I.z + t * 2 + (i % 2) * .5, [s * halfX, y, 0], i * 3 + s));
+      N.push(plank(I.x + t * 2, ph - g, t, [0, y, -halfZ], i * 5));
+    }
+    // 四角立柱、箱口镶边
+    for (const sx of [-1, 1]) { for (const sz of [-1, 1]) W.push(plank(2.0, I.y + t + .4, 2.0, [sx * (halfX + 1.3), (I.y + t) / 2, sz * (halfZ - .1)], sx * 7 + sz * 3)); }
+    W.push(plank(I.x + t * 2 + 4.4, 3.0, 2.4, [0, I.y + t - 1.1, halfZ + .5], 41));
+    add(W, wall); add(N, inner);
+    // 箱底
+    for (let i = 0; i < 4; i++) D.push(plank(I.x + t * 2, t, (I.z + t * 2) / 4 - .15, [0, -t / 2, (i - 1.5) * (I.z + t * 2) / 4], i + 60));
+    // 起落板：被千万只脚磨得发亮
+    for (let i = 0; i < 6; i++) D.push(plank((I.x + t * 2) / 6 - .22, 1.15, HIVE.landing + (i * 7 % 3) * .5, [(i - 2.5) * (I.x + t * 2) / 6, -t / 2 + .32, halfZ + HIVE.landing / 2 + .3], i + 80));
+    for (const x of [-22, 22]) D.push(plank(2.6, 1.6, HIVE.landing, [x, -t / 2 - 1.0, halfZ + HIVE.landing / 2], x + 90), plank(1.6, 1.6, 30, [x, -t - 11.5, halfZ + 10.5], x + 92, [-.78, 0, 0]));
+    // 巢门门挡
+    for (const s of [-1, 1]) { const w = (I.x - HIVE.entrance.w) / 2 + t; D.push(plank(w, HIVE.entrance.h, t, [s * (I.x / 2 + t - w / 2), HIVE.entrance.h / 2, halfZ], s + 100)); }
+    // 箱架
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) D.push(plank(4.2, HIVE.standH + 6, 4.2, [sx * (I.x / 2 + 1), -t - HIVE.standH / 2 - 1, sz * (I.z / 2 + .5)], sx + sz * 2 + 120, [sz * -.055, 0, sx * .055], .5));
+    for (const z of [-1, 1]) D.push(plank(I.x + 9, 3.2, 2.4, [0, -t - 4.2, z * (halfZ - .2)], z + 130), plank(I.x + 7, 2.4, 2.0, [0, -t - 38, z * (halfZ + 1.4)], z + 134));
+    for (const x of [-1, 1]) D.push(plank(2.4, 3.0, I.z + 6, [x * (halfX - 1), -t - 4.6, 0], x + 140), plank(2.0, 2.4, I.z + 8, [x * (halfX + 1.6), -t - 40, 0], x + 143));
+    add(D, dark);
+
+    // 前壁（默认打开成剖面）
+    this.frontWall = new THREE.Group(); const F = [], fy = HIVE.entrance.h, fh = (I.y + t - fy) / 4;
+    for (let i = 0; i < 4; i++) F.push(plank(I.x + t * 2, fh - .22, t, [0, fy + fh * (i + .5), halfZ], i + 150));
+    add(F, wall, this.frontWall); this.frontWall.visible = false; this.group.add(this.frontWall);
+
+    /* 双坡屋顶：一片片手劈木瓦 */
+    this.lid = new THREE.Group(); const S = [], pitch = .50, rows = 7, cols = 13, len = (I.z / 2 + 10) / Math.cos(pitch), ridge = I.y + t + 13.5; let r = 12345; const rnd = () => (r = (r * 16807) % 2147483647) / 2147483647;
+    for (const s of [-1, 1]) for (let j = 0; j < rows; j++) {
+      const d = (j + .5) / rows * len; let x = -(I.x / 2 + 9);
+      while (x < I.x / 2 + 9) { const w = 4.2 + rnd() * 3.4, lift = (rnd() - .5) * .5; S.push(plank(Math.min(w, I.x / 2 + 9.6 - x) - .2, .75, len / rows * 1.62, [x + w / 2, ridge - Math.sin(pitch) * d + .55 + lift * .3, s * Math.cos(pitch) * d], rnd() * 90, [s * (pitch - .075 + lift * .04), lift * .06, 0], .22)); x += w; }
+    }
+    S.push(plank(I.x + 20, 2.0, 3.4, [0, ridge + 1.25, .9], 5, [.42, 0, 0]), plank(I.x + 20, 2.0, 3.4, [0, ridge + 1.25, -.9], 6, [-.42, 0, 0]));
+    add(S, roof, this.lid);
+    // 山墙与檐板
+    const G = [], sh = ridge - (I.y + t);
+    for (const x of [-1, 1]) for (let i = 0; i < 5; i++) { const y = sh * (i + .5) / 5.4, w = (I.z + t * 2 + 8) * (1 - (i + .3) / 5.6); G.push(plank(1.8, sh / 5.4 - .15, w, [x * (halfX + .4), I.y + t + y, 0], i + x * 9 + 170)); }
+    G.push(plank(I.x + t * 4, 1.6, I.z + t * 4, [0, I.y + t + .4, 0], 180), plank(I.x + t * 2 + 6, 4.4, 1.6, [0, I.y + t + 2.4, halfZ + 1.6], 183));
+    add(G, wall, this.lid); this.group.add(this.lid);
+
+    /* 匾额 */
+    const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 256; const c = cv.getContext('2d'); c.clearRect(0, 0, 1024, 256);
+    c.font = '700 150px "STKaiti","KaiTi","Noto Serif SC",serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = '#fff'; c.letterSpacing = '46px'; c.fillText('蜜蜂王国', 535, 134);
+    const tx = new THREE.CanvasTexture(cv); tx.anisotropy = 8; const pl = woodMaterial({ a: 0x2a170b, b: 0x5c3517, age: .1, wax: 1 }); const sy = -t / 2 - 6.4, sz = halfZ + HIVE.landing + .9; add([plank(33, 8.6, 1.4, [0, sy, sz], 190, [0, 0, 0], .5), plank(.35, 3.2, .35, [-13, sy + 5.4, sz], 191, [0, 0, 0], .1), plank(.35, 3.2, .35, [13, sy + 5.4, sz], 192, [0, 0, 0], .1)], pl);
+    const gold = new THREE.Mesh(new THREE.PlaneGeometry(29, 7.25), new THREE.MeshStandardMaterial({ color: 0xe8b04a, metalness: .85, roughness: .34, alphaMap: tx, transparent: true, alphaTest: .4, envMapIntensity: 1.6 })); gold.position.set(0, sy, sz + .74); this.group.add(gold);
+
+    /* 提灯：夜里照亮起落板 */
+    const L = this.lantern = new THREE.Group(), iron = new THREE.MeshStandardMaterial({ color: 0x2b2724, metalness: .85, roughness: .48 });
+    const put = (g, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.castShadow = true; L.add(o); return o; };
+    put(new THREE.CylinderGeometry(1.9, 2.5, .8, 24), iron, 0, -3.4); put(new THREE.CylinderGeometry(.4, 2.6, 1.8, 24), iron, 0, 3.6); put(new THREE.TorusGeometry(1.0, .14, 8, 24), iron, 0, 5.1);
+    for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + .78; put(new THREE.CylinderGeometry(.13, .13, 6.4, 6), iron, Math.cos(a) * 2.05, 0, Math.sin(a) * 2.05); }
+    this.lampGlass = new THREE.MeshStandardMaterial({ color: 0xffd9a0, transparent: true, opacity: .22, roughness: .08, side: THREE.DoubleSide, depthWrite: false }); put(new THREE.CylinderGeometry(1.75, 1.95, 6.2, 24, 1, true), this.lampGlass).castShadow = false;
+    this.flame = new THREE.MeshBasicMaterial({ color: 0xffa040 }); put(new THREE.SphereGeometry(.62, 16, 12).scale(1, 1.9, 1), this.flame, 0, -.9).castShadow = false;
+    const hook = put(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(-7.5, 5.2, -4), new THREE.Vector3(-3.5, 8.2, -2), new THREE.Vector3(-.4, 8.0, 0), new THREE.Vector3(0, 5.6, 0)]), 20, .26, 8), iron); hook.castShadow = true;
+    L.position.set(halfX + 9, 30, halfZ + 2); this.group.add(L);
+    this.lampPos = new THREE.Vector3(HIVE.origin[0] + halfX + 9, HIVE.origin[1] + 29, HIVE.origin[2] + halfZ + 2);
   }
 
   setFrontWall(v) { this.frontWall.visible = v; }

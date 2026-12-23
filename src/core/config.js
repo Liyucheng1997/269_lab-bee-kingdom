@@ -46,8 +46,8 @@ export const WORLD = {
 
 // ---------- 时间 ----------
 export const TIME = {
-  startDay: 108,         // 一年中的第几天（4 月中旬，春季繁殖期与油菜花期）
-  startHour: 7.5,
+  startDay: 118,         // 一年中的第几天（4 月下旬，春季繁殖期与油菜花期）
+  startHour: 7.7,
   defaultSpeed: 10,      // 模拟分钟 / 真实秒
   visualSpeedCap: 6      // 蜜蜂运动最多按 6 倍速播放，再快也不至于糊成一片
 };
@@ -123,7 +123,7 @@ export const PHYSIO = {
   maxLayPerDay: 34,
   broodTempIdeal: 34.7,
   broodTempRange: [33.5, 36.0],
-  forageMinTemp: 12,
+  forageMinTemp: 10.5,
   // 只有真正的严寒才会让全群停工抱团；十几度的凉爽天气里，
   // 蜜蜂照常在巢内育儿造脾，只是不出门而已
   clusterTemp: 8
@@ -178,19 +178,26 @@ export const LIMITS = {
 // ---------- 花与季节 ----------
 export const FLOWER_SPECIES = [
   { id: 'dandelion', cn: '蒲公英', color: '#ffd633', center: '#f2a300', petal: 'ray',
-    bloom: [75, 165], nectar: 0.9, sugar: 0.36, pollen: 1.0, h: 11, headR: 2.4 },
+    bloom: [75, 165], nectar: 0.9, sugar: 0.36, pollen: 1.0, h: 20, headR: 3.6 },
   { id: 'clover',    cn: '白三叶', color: '#f6f2ea', center: '#e6dcc4', petal: 'ball',
-    bloom: [130, 250], nectar: 1.25, sugar: 0.40, pollen: 0.55, h: 9, headR: 1.9 },
+    bloom: [130, 250], nectar: 1.25, sugar: 0.40, pollen: 0.55, h: 17, headR: 2.5 },
   { id: 'rape',      cn: '油菜',   color: '#ffe14d', center: '#f5c400', petal: 'cross',
-    bloom: [85, 135], nectar: 1.5, sugar: 0.42, pollen: 1.35, h: 15, headR: 2.0 },
+    bloom: [85, 135], nectar: 1.5, sugar: 0.42, pollen: 1.35, h: 36, headR: 3.3 },
   { id: 'lavender',  cn: '薰衣草', color: '#a288d9', center: '#7c63b8', petal: 'spike',
-    bloom: [165, 245], nectar: 1.1, sugar: 0.46, pollen: 0.4, h: 17, headR: 1.3 },
+    bloom: [165, 245], nectar: 1.1, sugar: 0.46, pollen: 0.4, h: 32, headR: 1.7 },
   { id: 'apple',     cn: '苹果花', color: '#ffe9ef', center: '#f7d774', petal: 'disc',
-    bloom: [95, 125], nectar: 1.35, sugar: 0.30, pollen: 1.2, h: 13, headR: 2.6 },
+    bloom: [95, 125], nectar: 1.35, sugar: 0.30, pollen: 1.2, h: 13, headR: 3.6 },
   { id: 'sunflower', cn: '向日葵', color: '#ffc21f', center: '#6b4a1c', petal: 'ray',
-    bloom: [190, 265], nectar: 0.85, sugar: 0.44, pollen: 1.6, h: 26, headR: 4.2 },
+    bloom: [190, 265], nectar: 0.85, sugar: 0.44, pollen: 1.6, h: 72, headR: 10.5 },
   { id: 'aster',     cn: '紫菀',   color: '#b48ce0', center: '#ffd24d', petal: 'ray',
-    bloom: [235, 300], nectar: 0.75, sugar: 0.38, pollen: 0.8, h: 14, headR: 2.1 }
+    bloom: [235, 300], nectar: 0.75, sugar: 0.38, pollen: 0.8, h: 27, headR: 3.6 }
+];
+
+/** 草甸野花：不入模拟，只负责把草地点亮 */
+export const WILD_SPECIES = [
+  { id: 'daisy',      cn: '雏菊',   h: 21, headR: 3.3, bloom: [70, 300], count: 1100, patchy: .50 },
+  { id: 'poppy',      cn: '虞美人', h: 34, headR: 5.2, bloom: [92, 225], count: 420,  patchy: .56 },
+  { id: 'cornflower', cn: '矢车菊', h: 33, headR: 3.7, bloom: [98, 250], count: 520,  patchy: .55 }
 ];
 
 export const SEASONS = [

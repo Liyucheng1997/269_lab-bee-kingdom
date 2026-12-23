@@ -16,7 +16,7 @@ const STATE_CN = {
   enter: '进入巢门', unload: '卸蜜（交哺）', receive: '接收花蜜', fan: '扇风',
   guard: '守卫巢门', cluster: '结团保温', orient: '认巢飞行', mating: '婚飞',
   dca: '前往集结区', carry: '搬运尸体', dead: '已死亡', pipe: '发声',
-  emerge: '刚出王台', fight: '围攻入侵者'
+  emerge: '刚出王台', fight: '围攻入侵者', swarm: '随分蜂团离巢', pilot: '由你操控'
 };
 
 export class HUD {
@@ -32,9 +32,9 @@ export class HUD {
       'queen-state', 'queen-age', 'queen-lay', 'queen-mates', 'qmp-level',
       'trips-today', 'visits-total', 'dance-count', 'known-patches',
       'log-list', 'log-panel', 'labels', 'patch-list',
-      'inspect-empty', 'inspect-card', 'ic-icon', 'ic-name', 'ic-caste', 'ic-age',
-      'ic-task', 'ic-state', 'ic-nectar', 'ic-pollen', 'ic-dist', 'ic-life',
-      'help-modal', 'help-body', 'btn-follow'
+      'inspector', 'ic-name', 'ic-caste', 'ic-age', 'ic-pilot',
+      'ic-task', 'ic-state', 'ic-nectar', 'ic-pollen', 'ic-dist',
+      'help-modal', 'help-body', 'btn-follow', 'mini-pop', 'mini-honey', 'caption', 'panel-left', 'panel-right'
     ];
     for (const id of ids) this.el[id] = document.getElementById(id);
 
@@ -55,10 +55,9 @@ export class HUD {
       const row = document.createElement('div');
       row.className = 'bar-row';
       row.title = info ? info.desc : '';
-      row.innerHTML = `<div class="bl"><span>${info ? info.cn : t}</span><b>0</b></div>
-        <div class="bar-track"><div class="bar-fill" style="background:${TASK_COLORS[t] || '#888'}"></div></div>`;
+      row.innerHTML = `<span>${info ? info.cn : t}</span><b>0</b><div class="lg-meter"><i style="background:${TASK_COLORS[t] || '#888'}"></i></div>`;
       this.el['task-bars'].appendChild(row);
-      this.taskRows[t] = { row, num: row.querySelector('b'), fill: row.querySelector('.bar-fill') };
+      this.taskRows[t] = { row, num: row.querySelector('b'), fill: row.querySelector('.lg-meter i') };
     }
     const broods = [
       ['egg', '卵（1–3 日）', '#e8e0cc'],
@@ -68,10 +67,9 @@ export class HUD {
     for (const [k, cn, col] of broods) {
       const row = document.createElement('div');
       row.className = 'bar-row';
-      row.innerHTML = `<div class="bl"><span>${cn}</span><b>0</b></div>
-        <div class="bar-track"><div class="bar-fill" style="background:${col}"></div></div>`;
+      row.innerHTML = `<span>${cn}</span><b>0</b><div class="lg-meter"><i style="background:${col}"></i></div>`;
       this.el['brood-bars'].appendChild(row);
-      this.broodRows[k] = { num: row.querySelector('b'), fill: row.querySelector('.bar-fill') };
+      this.broodRows[k] = { num: row.querySelector('b'), fill: row.querySelector('.lg-meter i') };
     }
   }
 
@@ -106,7 +104,7 @@ export class HUD {
         雄蜂房比工蜂房大（6.4 mm vs 5.4 mm），造在巢脾的下缘与边角。</section>
       <section><h4>恒温的超个体</h4>
         育儿区常年维持在 34–35 °C。过热时工蜂在巢门扇风、采水蒸发降温；
-        过冷时抱成蜂球、震颤胸肌产热。低于 13 °C 全群结团停止劳作。</section>
+        过冷时抱成蜂球、震颤胸肌产热。低于 8 °C 全群结团停止劳作。</section>
       <section><h4>交尾</h4>
         处女王出房后先撕毁其他王台，6–13 日龄挑一个温暖的午后飞往
         <b>雄蜂集结区</b>（空中一个固定空域），在飞行中与十余只来自不同蜂群的雄蜂交尾。
@@ -117,11 +115,15 @@ export class HUD {
         头批王台一封盖，<b>老王带着约六成工蜂飞走</b>，留下王台里的新王继承旧巢。
         这是蜂群的繁殖方式 —— 繁殖的单位是"群"，不是"只"。</section>
       <section><h4>操作</h4>
-        鼠标左键拖动旋转 · 滚轮缩放 · 右键平移 · <b>点击任意一只蜜蜂</b>查看它的档案。
-        右栏可切换镜头、图层，并制造降雨、胡蜂入侵、分蜂、失王等事件。</section>
+        左键拖动旋转 · 滚轮缩放 · 右键平移 · 空格暂停 · H 隐藏界面 · <b>点击任意一只蜜蜂</b>查看档案。<br>
+        右上角「干预与设置」可以跳转季节、制造降雨 / 胡蜂 / 分蜂 / 失王，以及调画质。</section>
+      <section><h4>化身工蜂</h4>
+        WASD 飞行，鼠标转向，空格升、C 降，Shift 冲刺。靠近花朵按 <b>E</b> 落脚吸蜜，装满后跟着蜂巢标记回家，
+        在起落板附近按 E 卸货，然后跳一支<b>摇摆舞</b> —— 角度越准，跟你出去的姐妹越多。
+        按 <b>V</b> 切换蜜蜂视觉：红色消失，花瓣上人眼看不见的紫外「蜜导」会亮起来。</section>
       <section><h4>关于尺度</h4>
         蜂体、巢房、蜂箱之间严格按真实比例（工蜂体长 13 mm，巢房对边距 5.4 mm）。
-        只有采集距离做了压缩：真实工蜂可飞 3 公里，这里压缩到几十米，
+        只有采集距离做了压缩：真实工蜂可飞 3 公里，这里压缩到几米到十几米，
         否则一个画面里根本看不到蜜蜂和花。群势按<b>核群</b>规模（数百只）模拟，
         以便每一只蜜蜂都被真正计算和渲染。</section>`;
   }
@@ -133,21 +135,20 @@ export class HUD {
     li.innerHTML = `<span class="t">${entry.t}</span><span>${entry.msg}</span>`;
     const list = this.el['log-list'];
     list.appendChild(li);
-    while (list.children.length > 90) list.removeChild(list.firstChild);
-    list.scrollTop = list.scrollHeight;
+    while (list.children.length > 6) list.removeChild(list.firstChild);
   }
 
   toast(msg) {
-    let t = document.getElementById('toast');
-    if (!t) {
-      t = document.createElement('div');
-      t.id = 'toast';
-      document.getElementById('app').appendChild(t);
-    }
-    t.textContent = msg;
-    t.classList.add('show');
+    const t = document.getElementById('toast');
+    t.textContent = msg; t.classList.add('show');
     clearTimeout(this._toast);
-    this._toast = setTimeout(() => t.classList.remove('show'), 2200);
+    this._toast = setTimeout(() => t.classList.remove('show'), 2600);
+  }
+
+  /** 纪录片旁白 */
+  caption(text) {
+    const el = this.el.caption; el.classList.remove('show'); clearTimeout(this._cap);
+    this._cap = setTimeout(() => { el.textContent = text; el.classList.add('show'); this._cap = setTimeout(() => el.classList.remove('show'), 6800); }, 650);
   }
 
   /* ---------------- 主面板 ---------------- */
@@ -160,19 +161,19 @@ export class HUD {
     const s = seasonOf(env.dayOfYear);
     const badge = this.el['season-badge'];
     badge.textContent = s.cn;
-    badge.className = 'badge ' + (s.badge || '');
-    this.el['date-text'].textContent = `第 ${env.dayCount} 天 · 年内第 ${env.dayOfYear} 日`;
+    
+    this.el['date-text'].textContent = `第 ${env.dayCount} 天`;
     this.el['time-text'].textContent = formatClock(env.hour / 24);
-    const wIcon = env.rain > 0.35 ? '🌧️' : env.cloud > 0.45 ? '☁️' : '☀️';
-    const wName = env.rain > 0.35 ? '雨' : env.cloud > 0.45 ? '多云' : '晴';
+    const wName = env.rain > 0.35 ? (env.temp < 1.5 ? '雪' : '雨') : env.cloud > 0.45 ? '多云' : '晴';
     this.el['weather-text'].textContent =
-      `${wIcon} ${wName} ${env.temp.toFixed(1)}°C ${env.canForage() ? '· 适宜出勤' : '· 停止出勤'}`;
+      `${wName} ${env.temp.toFixed(0)}°C · ${env.canForage() ? '适宜出勤' : '停止出勤'}`;
     this.el['daylight-cursor'].style.left = `${(env.hour / 24) * 100}%`;
 
     // 种群
     const q = colony.countCaste(CASTE.QUEEN);
     const w = colony.countCaste(CASTE.WORKER);
     const d = colony.countCaste(CASTE.DRONE);
+    this.el['mini-pop'].textContent = q + w + d; this.el['mini-honey'].textContent = fmt(colony.honey);
     this.el['pop-total'].textContent = `${q + w + d} 只`;
     this.el['pop-queen'].textContent = q;
     this.el['pop-worker'].textContent = w;
@@ -278,25 +279,21 @@ export class HUD {
 
   updateInspector(colony) {
     const b = this.selected;
-    const card = this.el['inspect-card'], empty = this.el['inspect-empty'];
-    if (!b || b.removed) {
-      card.hidden = true; empty.hidden = false;
-      return;
-    }
-    card.hidden = false; empty.hidden = true;
+    const card = this.el.inspector;
+    if (!b || b.removed) { card.hidden = true; return; }
+    card.hidden = false;
     const ci = CASTE_INFO[b.caste];
-    this.el['ic-icon'].textContent = b.dead ? '💀' : ci.icon;
     this.el['ic-name'].textContent = `${ci.cn} #${b.id}`;
     this.el['ic-caste'].textContent = ci.sci;
-    this.el['ic-age'].textContent = b.dead ? '已死亡' : `${b.age.toFixed(1)} 天`;
+    this.el['ic-pilot'].hidden = b.caste !== CASTE.WORKER || b.dead;
+    this.el['ic-age'].textContent = b.dead ? '已死亡' : `${b.age.toFixed(1)} / ${b.lifespan.toFixed(0)} 天`;
     const ti = TASK_INFO[b.task];
     this.el['ic-task'].textContent = ti ? ti.cn : b.task;
     this.el['ic-task'].title = ti ? ti.desc : '';
     this.el['ic-state'].textContent = STATE_CN[b.state] || b.state;
-    this.el['ic-nectar'].textContent = `${(b.nectarLoad * 1000).toFixed(1)} mg / ${(PHYSIO.honeyStomach * 1000).toFixed(0)} mg`;
-    this.el['ic-pollen'].textContent = `${(b.pollenLoad * 1000).toFixed(1)} mg / ${(PHYSIO.pollenBasket * 1000).toFixed(0)} mg`;
+    this.el['ic-nectar'].textContent = `${(b.nectarLoad * 1000).toFixed(1)} / ${(PHYSIO.honeyStomach * 1000).toFixed(0)} mg`;
+    this.el['ic-pollen'].textContent = `${(b.pollenLoad * 1000).toFixed(1)} / ${(PHYSIO.pollenBasket * 1000).toFixed(0)} mg`;
     this.el['ic-dist'].textContent = `${(b.distance / 250).toFixed(1)} m · ${b.trips} 趟`;
-    this.el['ic-life'].textContent = `${b.lifespan.toFixed(0)} 天`;
   }
 
   /* ---------------- 场景标注 ---------------- */
@@ -325,8 +322,7 @@ export class HUD {
       const on = v.z < 1 && v.x > -1.15 && v.x < 1.15 && v.y > -1.15 && v.y < 1.15;
       l.el.style.display = on ? '' : 'none';
       if (!on) continue;
-      l.el.style.left = `${(v.x * 0.5 + 0.5) * w}px`;
-      l.el.style.top = `${(-v.y * 0.5 + 0.5) * h}px`;
+      l.el.style.transform = `translate(${(v.x * 0.5 + 0.5) * w}px, ${(-v.y * 0.5 + 0.5) * h}px) translate(-50%, -50%)`;
       const d = cam.position.distanceTo(l.pos);
       l.el.style.opacity = clamp(1.6 - d / 2400, 0.15, 1);
     }

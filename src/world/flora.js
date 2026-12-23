@@ -2,382 +2,190 @@
  * 蜜源植物
  * 每一朵花都是独立个体，各自积累花蜜（泌蜜受温度、时段、天气影响），
  * 被访问后需要时间恢复 —— 这决定了蜂群会不断在多个蜜源之间重新分配采集力量。
+ * 蜜源之外还有不入模拟的野花，把整片草甸铺成花海。
  * ============================================================ */
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { FLOWER_SPECIES, WORLD } from '../core/config.js';
-import { rng, clamp, TAU, smoothstep } from '../core/util.js';
-import { makePetalTexture } from '../core/textures.js';
+import { FLOWER_SPECIES, WORLD, WILD_SPECIES } from '../core/config.js';
+import { rng, RNG, clamp, TAU, smoothstep, fbm2D } from '../core/util.js';
+import { WIND, TRANSLUCENT, patch, windAt } from '../render/shared.js';
+import { buildHead, buildStem } from './flowers.js';
+import { POND, pathX } from './terrain.js';
 
-const _m = new THREE.Matrix4();
-const _q = new THREE.Quaternion();
-const _v = new THREE.Vector3();
-const _s = new THREE.Vector3();
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _v = new THREE.Vector3(), _s = new THREE.Vector3(), _w = { x: 0, y: 0 }, _c = new THREE.Color();
 const UP = new THREE.Vector3(0, 1, 0);
+const SWAY = .26;
 
-/* ---------------- 花头造型 ---------------- */
-function buildHead(spec) {
-  const parts = [];
-  const R = spec.headR;
-  const c = new THREE.Color(spec.color);
-  const cc = new THREE.Color(spec.center);
-  const paint = (g, col) => {
-    const n = g.attributes.position.count;
-    const arr = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) { arr[i * 3] = col.r; arr[i * 3 + 1] = col.g; arr[i * 3 + 2] = col.b; }
-    g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
-    if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
-    if (!g.attributes.normal) g.computeVertexNormals();
-    return g;
-  };
-
-  if (spec.petal === 'ray') {
-    // 舌状花：一圈细长花瓣 + 中央管状花盘（蒲公英、向日葵、紫菀）
-    const n = spec.id === 'sunflower' ? 26 : 20;
-    for (let i = 0; i < n; i++) {
-      const a = (i / n) * TAU;
-      const p = new THREE.PlaneGeometry(R * 0.9, R * 0.30, 1, 2);
-      p.translate(R * 0.52, 0, 0);
-      p.rotateY(-0.0);
-      p.rotateZ(0.12 + rng.range(-0.05, 0.05));
-      p.rotateX(-Math.PI / 2);
-      p.rotateY(a);
-      p.translate(0, R * 0.10, 0);
-      parts.push(paint(p, c));
-    }
-    const disc = new THREE.SphereGeometry(R * 0.42, 12, 6, 0, TAU, 0, Math.PI / 2);
-    disc.scale(1, 0.45, 1);
-    parts.push(paint(disc, cc));
-  } else if (spec.petal === 'ball') {
-    // 头状花序：几十朵小花攒成球（白三叶）
-    for (let i = 0; i < 26; i++) {
-      const a = rng.next() * TAU, b = Math.acos(rng.range(-0.3, 1));
-      const f = new THREE.SphereGeometry(R * 0.26, 5, 4);
-      f.scale(0.7, 1.35, 0.7);
-      f.translate(0, R * 0.55, 0);
-      f.applyMatrix4(new THREE.Matrix4().makeRotationX(b * 0.9));
-      f.applyMatrix4(new THREE.Matrix4().makeRotationY(a));
-      parts.push(paint(f, i % 4 === 0 ? cc : c));
-    }
-  } else if (spec.petal === 'cross') {
-    // 十字花科的总状花序：一串小花簇生在花轴顶端，
-    // 下面的先开、顶端的还是花蕾（油菜）
-    const florets = 9;
-    for (let f = 0; f < florets; f++) {
-      const t = f / florets;
-      const a = f * 2.39996;
-      const rr = R * (0.34 + t * 0.30);
-      const fx = Math.cos(a) * R * 0.55 * (0.4 + t * 0.6);
-      const fz = Math.sin(a) * R * 0.55 * (0.4 + t * 0.6);
-      const fy = t * R * 1.5;
-      if (t > 0.72) {          // 顶端未开的花蕾
-        const bud = new THREE.SphereGeometry(R * 0.15, 5, 4);
-        bud.scale(0.8, 1.4, 0.8);
-        bud.translate(fx, fy, fz);
-        parts.push(paint(bud, new THREE.Color(0xc9d46a)));
-        continue;
-      }
-      for (let i = 0; i < 4; i++) {
-        const p = new THREE.CircleGeometry(rr * 0.26, 6);
-        p.scale(1, 1.15, 1);
-        p.translate(rr * 0.26, 0, 0);
-        p.rotateZ(0.42);
-        p.rotateX(-Math.PI / 2);
-        p.rotateY((i / 4) * TAU + a);
-        p.translate(fx, fy, fz);
-        parts.push(paint(p, c));
-      }
-      const cn = new THREE.SphereGeometry(rr * 0.11, 5, 4);
-      cn.translate(fx, fy, fz);
-      parts.push(paint(cn, cc));
-    }
-  } else if (spec.petal === 'spike') {
-    // 穗状花序：小花沿花轴层层排列（薰衣草）
-    for (let i = 0; i < 16; i++) {
-      const t = i / 16;
-      const f = new THREE.SphereGeometry(R * (0.5 - t * 0.22), 5, 4);
-      f.scale(1, 1.5, 1);
-      const a = i * 2.4;
-      f.translate(Math.cos(a) * R * 0.35, t * R * 3.4, Math.sin(a) * R * 0.35);
-      parts.push(paint(f, c));
-    }
-  } else {
-    // 蔷薇型：五片圆瓣（苹果花）
-    for (let i = 0; i < 5; i++) {
-      const sh = new THREE.CircleGeometry(R * 0.46, 8);
-      sh.scale(1, 1.25, 1);
-      sh.rotateX(-Math.PI / 2 + 0.35);
-      sh.translate(R * 0.44, R * 0.06, 0);
-      sh.rotateY((i / 5) * TAU);
-      parts.push(paint(sh, c));
-    }
-    const cn = new THREE.SphereGeometry(R * 0.22, 7, 5);
-    cn.scale(1, 0.7, 1);
-    cn.translate(0, R * 0.1, 0);
-    parts.push(paint(cn, cc));
-    // 雄蕊
-    for (let i = 0; i < 8; i++) {
-      const st = new THREE.CylinderGeometry(R * 0.02, R * 0.02, R * 0.30, 3);
-      st.translate(0, R * 0.2, 0);
-      st.rotateX(0.45);
-      st.rotateY((i / 8) * TAU);
-      parts.push(paint(st, new THREE.Color(0xf0e28a)));
-    }
-  }
-  const g = mergeGeometries(parts, false);
-  for (const p of parts) p.dispose();
-  return g;
+function floraMaterials() {
+  const vPars = `attribute vec2 aK; attribute vec4 iF; varying vec2 vK,vU; varying float vR; ${WIND}`;
+  /* iF = (离地高度, 茎高, 随机数, 盛开度) */
+  const pal = 'varying vec2 vK,vU; varying float vR; uniform float uBeeVis,uSnow,uWet; uniform vec4 uSeason;';
+  const petal = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: .56, envMapIntensity: .9 });
+  patch(petal, {
+    vPars, vMain: 'vK=aK; vU=uv; vR=iF.z; pP.xz*=1.+.02*sin(uTime*7.+iF.z*50.+pP.y)*uWind.z;',
+    vWorld: `{ vec2 wv=windAt(instanceMatrix[3].xz)*${SWAY}; float h=iF.y; pW.xz+=wv*h; pW.y-=dot(wv,wv)*h*.45; }`,
+    fPars: pal,
+    fColor: /* glsl */`float vein=abs(fract(vU.x*9.)-.5)*2.; vein=smoothstep(.55,1.,vein)*(1.-vK.y)*(1.-smoothstep(.12,.45,fwidth(vU.x*9.))); diffuseColor.rgb*=1.-vein*.10*smoothstep(0.,.5,vU.y); diffuseColor.rgb*=.90+.20*vR;
+      /* 蜜蜂视觉：花瓣外缘强烈反射紫外，花心全黑 —— 一个指向花蜜的靶子 */
+      vec3 bv=mix(vec3(.02,.02,.05),vec3(.35,.45,1.8),vK.x); diffuseColor.rgb=mix(diffuseColor.rgb,bv,uBeeVis*.85);`,
+    fRough: 'roughnessFactor=mix(.56,.30,uWet);',
+    fNormal: 'normal=bumpN(normal,-vViewPosition,vein*.004,1.);',
+    fLight: TRANSLUCENT('mix(1.15,.25,vK.y)')
+  });
+  const leaf = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: .60, envMapIntensity: .8 });
+  patch(leaf, {
+    vPars, vMain: 'vK=aK; vU=uv; vR=iF.z; float ty=max(0.,pP.y);',
+    vWorld: `{ vec2 wv=windAt(instanceMatrix[3].xz)*${SWAY}; float h=iF.y; pW.xz+=wv*h*ty*ty; pW.y-=dot(wv,wv)*h*.45*ty*ty*ty; }`,
+    fPars: pal,
+    fColor: 'float vv=abs(fract(vU.y*8.-abs(vU.x-.5)*3.)-.5)*2.; diffuseColor.rgb*=.62*(1.-smoothstep(.8,1.,vv)*.18*(1.-vK.y))*(.85+.3*vR); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.30,.20,.07),uSeason.w*.75+uSeason.z*.25); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.8),uSnow*.5);',
+    fRough: 'roughnessFactor=mix(.58,.28,uWet);', fLight: TRANSLUCENT('mix(1.2,.2,vK.y)')
+  });
+  for (const m of [petal, leaf]) m.userData.depth.side = THREE.DoubleSide;
+  return { petal, leaf };
 }
 
-function buildStem(spec) {
-  const parts = [];
-  const green = new THREE.Color(0x4d7a33);
-  const paint = (g, col) => {
-    const n = g.attributes.position.count;
-    const arr = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) { arr[i * 3] = col.r; arr[i * 3 + 1] = col.g; arr[i * 3 + 2] = col.b; }
-    g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
-    if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
-    return g;
-  };
-  const st = new THREE.CylinderGeometry(spec.h * 0.012, spec.h * 0.024, spec.h, 5);
-  st.translate(0, spec.h / 2, 0);
-  parts.push(paint(st, green));
-
-  // 披针形的叶：基部窄、中段宽、叶尖收尖，并向斜上方伸展
-  const leaf = (len, wid) => {
-    const g = new THREE.BufferGeometry();
-    const p = [], n = [], u = [], id = [];
-    const prof = [[0, 0.18], [0.22, 0.85], [0.55, 1.0], [0.82, 0.6], [1, 0.0]];
-    for (let k = 0; k < prof.length; k++) {
-      const [t, w] = prof[k];
-      const y = Math.sin(t * 1.1) * len;
-      const droop = -t * t * len * 0.22;
-      p.push(-w * wid * 0.5, droop, y, w * wid * 0.5, droop, y);
-      n.push(0, 1, 0, 0, 1, 0);
-      u.push(0, t, 1, t);
-    }
-    for (let k = 0; k < prof.length - 1; k++) {
-      const o = k * 2;
-      id.push(o, o + 1, o + 2, o + 2, o + 1, o + 3);
-      id.push(o + 2, o + 1, o, o + 3, o + 1, o + 2);
-    }
-    g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(u, 2));
-    g.setIndex(id);
-    return g;
-  };
-  for (let i = 0; i < 3; i++) {
-    const lf = leaf(spec.h * 0.42, spec.h * 0.17);
-    lf.rotateX(-0.85);
-    lf.rotateY((i / 3) * TAU + rng.next());
-    lf.translate(0, spec.h * rng.range(0.06, 0.26), 0);
-    parts.push(paint(lf, new THREE.Color(0x54873a)));
+/** 一个物种的全部植株：按与镜头的距离在精模 / 简模两个实例池之间分配 */
+class SpeciesLayer {
+  constructor(group, spec, mats, cap) {
+    this.spec = spec; this.flowers = []; this.cap = cap; const id = spec.id;
+    const mk = (geo, mat, n) => { const o = new THREE.InstancedMesh(geo, mat, n); o.instanceMatrix.setUsage(THREE.DynamicDrawUsage); const a = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4); a.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('iF', a); o.castShadow = o.receiveShadow = true; o.customDepthMaterial = mat.userData.depth; o.frustumCulled = false; o.count = 0; group.add(o); return o; };
+    const hi = buildHead(id, spec.headR, 1), lo = buildHead(id, spec.headR, .32); this.perch = hi.perch; const nH = Math.min(cap, 240);
+    this.head = [mk(hi.geo, mats.petal, nH), mk(lo.geo, mats.petal, cap)];
+    this.stem = id === 'apple' ? null : [mk(buildStem(id, spec.h, 1), mats.leaf, nH), mk(buildStem(id, spec.h, .4), mats.leaf, cap)];
+    this.R = spec.h * 2.4 + spec.headR * 9 + 40;
   }
-  const g = mergeGeometries(parts, false);
-  for (const p of parts) p.dispose();
-  return g;
+  sort(cam) {
+    const n = [0, 0], cp = cam.position, d = cam.getWorldDirection(_v).clone(), R2 = this.R * this.R;
+    for (const f of this.flowers) {
+      const dx = f.x - cp.x, dy = f.headY - cp.y, dz = f.z - cp.z, d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 > 14400 && dx * d.x + dy * d.y + dz * d.z < -30) continue;
+      let l = d2 < R2 ? 0 : 1; if (l === 0 && n[0] >= this.head[0].instanceMatrix.count) l = 1; if (n[l] >= this.cap) continue;
+      const i = n[l]++, b = f.patch ? f.patch.blooming : f.bloom; f.bl = b;
+      const sH = f.scale * (.12 + .88 * b);
+      _s.set(sH, sH, sH); _m.compose(_v.set(f.x, f.headY, f.z), f.q, _s); _m.toArray(this.head[l].instanceMatrix.array, i * 16);
+      const A = this.head[l].geometry.attributes.iF.array; A[i * 4] = f.headY - f.y; A[i * 4 + 1] = f.stemH; A[i * 4 + 2] = f.rand; A[i * 4 + 3] = b;
+      if (this.stem) { const h = f.headY - f.y; _s.set(h, h, h); _q.setFromAxisAngle(UP, f.rand * TAU); _m.compose(_v.set(f.x, f.y, f.z), _q, _s); _m.toArray(this.stem[l].instanceMatrix.array, i * 16); this.stem[l].geometry.attributes.iF.array.set([h, f.stemH, f.rand, b], i * 4); }
+    }
+    for (let l = 0; l < 2; l++) for (const o of [this.head[l], this.stem?.[l]]) if (o) { o.count = n[l]; o.visible = n[l] > 0; o.instanceMatrix.clearUpdateRanges(); o.instanceMatrix.addUpdateRange(0, n[l] * 16); o.instanceMatrix.needsUpdate = true; const a = o.geometry.attributes.iF; a.clearUpdateRanges(); a.addUpdateRange(0, n[l] * 4); a.needsUpdate = true; }
+  }
 }
 
-/* ---------------- 蜜源地块 ---------------- */
 export class Flora {
-  constructor(scene) {
-    this.scene = scene;
-    this.patches = [];
-    this.flowers = [];       // 扁平化的全部花朵
-    this.speciesMeshes = {};
-    this.petalTex = makePetalTexture();
-    this.group = new THREE.Group();
-    scene.add(this.group);
-    this.headMat = new THREE.MeshStandardMaterial({
-      vertexColors: true, roughness: 0.72, metalness: 0, side: THREE.DoubleSide
-    });
-    // 叶片按正反两种绕序各画了一次，因此只渲染正面 ——
-    // 否则背面会被着色器翻转法线，整片叶子变成死黑
-    this.stemMat = new THREE.MeshStandardMaterial({
-      vertexColors: true, roughness: 0.9, side: THREE.FrontSide
-    });
-    this.pollinations = 0;
+  constructor(scene, terrain = null, trees = null, quality = { wild: 1 }) {
+    this.scene = scene; this.terrain = terrain; this.trees = trees; this.quality = quality;
+    this.patches = []; this.flowers = []; this.layers = {}; this.pollinations = 0;
+    this.group = scene ? new THREE.Group() : null; if (scene) { scene.add(this.group); this.mats = floraMaterials(); }
+    this._last = new THREE.Vector3(1e9, 0, 0); this._ld = new THREE.Vector3(); this.dirty = true;
   }
-
-  _ensureSpecies(specId) {
-    if (this.speciesMeshes[specId]) return this.speciesMeshes[specId];
-    const spec = FLOWER_SPECIES.find(s => s.id === specId);
-    const CAP = 460;
-    const head = new THREE.InstancedMesh(buildHead(spec), this.headMat, CAP);
-    const stem = new THREE.InstancedMesh(buildStem(spec), this.stemMat, CAP);
-    head.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    head.castShadow = true; stem.castShadow = true;
-    head.count = 0; stem.count = 0;
-    head.frustumCulled = false; stem.frustumCulled = false;
-    this.group.add(head, stem);
-    const rec = { head, stem, spec, count: 0, cap: CAP };
-    this.speciesMeshes[specId] = rec;
-    return rec;
-  }
+  ground(x, z) { return this.terrain ? this.terrain.height(x, z) : 0; }
+  _layer(spec, cap) { if (!this.scene) return null; return this.layers[spec.id] || (this.layers[spec.id] = new SpeciesLayer(this.group, spec, this.mats, cap)); }
 
   addPatch(specId, cx, cz, radius, count, label) {
-    const spec = FLOWER_SPECIES.find(s => s.id === specId);
-    const patch = {
-      id: this.patches.length, spec, cn: spec.cn, label: label || spec.cn,
-      center: new THREE.Vector3(cx, 0, cz), radius,
-      flowers: [], nectarTotal: 0, capacity: 0,
-      dist: Math.hypot(cx, cz), blooming: 0, known: false, visits: 0, color: spec.color
+    const spec = FLOWER_SPECIES.find(s => s.id === specId), layer = this._layer(spec, 620);
+    const patch_ = {
+      id: this.patches.length, spec, cn: spec.cn, label: label || spec.cn, center: new THREE.Vector3(cx, this.ground(cx, cz), cz), radius,
+      flowers: [], nectarTotal: 0, capacity: 0, dist: Math.hypot(cx, cz), blooming: 0, known: false, visits: 0, color: spec.color
     };
+    const perch = layer ? layer.perch : 0;
+    let tips = null; if (specId === 'apple' && this.trees) tips = this.trees.plantApple(cx, cz, 1, 1.2);
     for (let i = 0; i < count; i++) {
-      const a = rng.next() * TAU, r = Math.sqrt(rng.next()) * radius;
-      const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
-      const scale = rng.range(0.82, 1.25);
-      const f = {
-        patch, x, y: 0, z, scale,
-        headY: spec.h * scale * (spec.petal === 'spike' ? 0.72 : 1.0),
-        nectar: rng.range(0.3, 1), pollen: rng.range(0.4, 1),
-        phase: rng.next() * TAU, occupied: null, lastVisit: -99
-      };
-      patch.flowers.push(f);
-      this.flowers.push(f);
+      const a = rng.next() * TAU, r = Math.sqrt(rng.next()) * radius, scale = rng.range(.78, 1.22), rand = rng.next();
+      let x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r, y = this.ground(x, z), headY = y + spec.h * scale, stemH = spec.h * scale; const n = new THREE.Vector3(rng.gauss(0, .16), 1, rng.gauss(0, .16));
+      if (tips) { const t = tips[Math.floor(rng.next() * tips.length)]; x = t.p.x + rng.gauss(0, 5); headY = t.p.y + rng.range(2, 14); z = t.p.z + rng.gauss(0, 5); y = headY; stemH = 6; n.copy(t.n).add(new THREE.Vector3(rng.gauss(0, .2), .75, rng.gauss(0, .2))); }
+      else if (specId === 'sunflower') { n.set(.15 + rng.gauss(0, .1), .92, .55 + rng.gauss(0, .1)); }
+      n.normalize();
+      const f = { patch: patch_, x, y, z, headY, stemH, scale, rand, n, q: new THREE.Quaternion().setFromUnitVectors(UP, n).multiply(_q2.setFromAxisAngle(UP, rand * TAU)), perch: perch * scale, nectar: rng.range(.3, 1), pollen: rng.range(.4, 1), phase: rng.next() * TAU, occupied: null, lastVisit: -99 };
+      patch_.flowers.push(f); this.flowers.push(f); layer?.flowers.push(f);
     }
-    patch.capacity = count;
-    this.patches.push(patch);
-    this._rebuildSpecies(specId);
-    return patch;
+    patch_.capacity = count; this.patches.push(patch_); this.dirty = true;
+    return patch_;
   }
 
-  _rebuildSpecies(specId) {
-    const rec = this._ensureSpecies(specId);
-    let n = 0;
-    for (const p of this.patches) {
-      if (p.spec.id !== specId) continue;
-      for (const f of p.flowers) {
-        if (n >= rec.cap) break;
-        f.instance = n;
-        f.rec = rec;
-        n++;
+  /** 蜜蜂落脚点：花盘表面此刻（含风摆）的世界坐标 */
+  headPos(f, out) {
+    windAt(f.x, f.z, _w); const wx = _w.x * SWAY, wz = _w.y * SWAY, h = f.stemH;
+    return out.set(f.x + f.n.x * f.perch + wx * h, f.headY + f.n.y * f.perch - (wx * wx + wz * wz) * h * .45, f.z + f.n.z * f.perch + wz * h);
+  }
+
+  /** 草甸野花：成片成片地长，不参与蜜粉收支，只管好看 */
+  scatterWild() {
+    const r = new RNG(2024), k = this.quality.wild;
+    for (const [si, s] of WILD_SPECIES.entries()) {
+      const L = this._layer(s, Math.ceil(s.count * k)); let made = 0;
+      for (let t = 0; t < s.count * k * 40 && made < s.count * k; t++) {
+        const a = r.next() * TAU, d = 75 + Math.pow(r.next(), .75) * 1700, x = Math.cos(a) * d, z = Math.sin(a) * d;
+        if (fbm2D(x / 260 + si * 17, z / 260 + si * 9, 3, 70 + si) < s.patchy + (d < 420 ? -.10 : 0) || Math.abs(x - pathX(z)) < 34 && z > 0) continue;
+        if (Math.hypot(x - POND.x, z - POND.z) < POND.r * 1.12 || this.patches.some(p => p.spec.id !== 'apple' && Math.hypot(x - p.center.x, z - p.center.z) < p.radius * .8 && r.next() < .85)) continue;
+        const scale = r.range(.72, 1.25), y = this.ground(x, z), n = new THREE.Vector3(r.gauss(0, .2), 1, r.gauss(.12, .2)).normalize(), rand = r.next();
+        L.flowers.push({ x, y, z, headY: y + s.h * scale, stemH: s.h * scale, scale, rand, n, q: new THREE.Quaternion().setFromUnitVectors(UP, n).multiply(_q2.setFromAxisAngle(UP, rand * TAU)), bloom: 1, spec: s }); made++;
       }
     }
-    rec.count = n;
-    rec.head.count = n;
-    rec.stem.count = n;
     this.dirty = true;
   }
 
-  /** 季节决定各蜜源是否开花；同时刷新实例矩阵（含随风摆动） */
-  refresh(dayOfYear, windPhase, wind = 1) {
-    for (const p of this.patches) {
-      const [b0, b1] = p.spec.bloom;
-      const d = ((dayOfYear - 1) % 365) + 1;
-      // 花期两端各有约 10 天的渐入渐出
-      p.blooming = smoothstep(b0 - 8, b0 + 6, d) * (1 - smoothstep(b1 - 6, b1 + 8, d));
-    }
-    for (const key in this.speciesMeshes) {
-      const rec = this.speciesMeshes[key];
-      rec.dirtyDraw = true;
-    }
-    for (const p of this.patches) {
-      const rec = this.speciesMeshes[p.spec.id];
-      if (!rec) continue;
-      for (const f of p.flowers) {
-        if (f.instance == null) continue;
-        const sway = Math.sin(windPhase + f.phase) * 0.06 * wind;
-        const s = f.scale * (0.35 + 0.65 * p.blooming);
-        _q.setFromAxisAngle(new THREE.Vector3(Math.cos(f.phase), 0, Math.sin(f.phase)), sway);
-        _v.set(f.x, 0, f.z);
-        _s.set(f.scale, f.scale, f.scale);
-        _m.compose(_v, _q, _s);
-        rec.stem.setMatrixAt(f.instance, _m);
-        _v.set(f.x + sway * f.headY * 0.9, f.headY, f.z);
-        _s.set(s, s, s);
-        _m.compose(_v, _q, _s);
-        rec.head.setMatrixAt(f.instance, _m);
-      }
-    }
-    for (const key in this.speciesMeshes) {
-      const rec = this.speciesMeshes[key];
-      rec.head.instanceMatrix.needsUpdate = true;
-      rec.stem.instanceMatrix.needsUpdate = true;
-    }
+  /** 季节决定各蜜源是否开花 */
+  refresh(dayOfYear) {
+    if (dayOfYear === this._day) return; this._day = dayOfYear; this.dirty = true;
+    const d = ((dayOfYear - 1) % 365) + 1, B = ([b0, b1]) => smoothstep(b0 - 8, b0 + 6, d) * (1 - smoothstep(b1 - 6, b1 + 8, d));
+    for (const p of this.patches) p.blooming = B(p.spec.bloom);          // 花期两端各有约 10 天的渐入渐出
+    for (const s of WILD_SPECIES) { const b = B(s.bloom); for (const f of this.layers[s.id]?.flowers || []) f.bloom = b; }
+  }
+
+  /** 每帧：镜头移动足够远才重新分配 LOD */
+  draw(camera) {
+    camera.getWorldDirection(_v);
+    if (!this.dirty && this._last.distanceToSquared(camera.position) < 400 && this._ld.dot(_v) > .985) return;
+    this.dirty = false; this._last.copy(camera.position); this._ld.copy(_v);
+    for (const k in this.layers) this.layers[k].sort(camera);
   }
 
   /** 泌蜜：受光照、温度、降雨影响 */
   secrete(simHours, env) {
-    const tempF = clamp((env.temp - 8) / 16, 0, 1.15);
-    const lightF = clamp(env.sunAltitude * 1.6 + 0.15, 0, 1);
-    const rainF = env.rain > 0.4 ? 0.25 : 1;
+    const tempF = clamp((env.temp - 8) / 16, 0, 1.15), lightF = clamp(env.sunAltitude * 1.6 + .15, 0, 1), rainF = env.rain > .4 ? .25 : 1;
     for (const p of this.patches) {
-      if (p.blooming < 0.05) continue;
+      if (p.blooming < .05) continue;
       // 泌蜜速率：晴暖的白天最旺，雨天几乎停止。
       // 一朵花被采空后要过一阵才重新蓄满，这正是采集蜂需要不断换花的原因。
-      const rate = p.spec.nectar * tempF * lightF * rainF * 0.68 * simHours;
-      let tot = 0;
-      for (const f of p.flowers) {
-        f.nectar = clamp(f.nectar + rate, 0, 1);
-        f.pollen = clamp(f.pollen + rate * 0.8, 0, 1);
-        tot += f.nectar;
-      }
+      const rate = p.spec.nectar * tempF * lightF * rainF * .68 * simHours; let tot = 0;
+      for (const f of p.flowers) { f.nectar = clamp(f.nectar + rate, 0, 1); f.pollen = clamp(f.pollen + rate * .8, 0, 1); tot += f.nectar; }
       p.nectarTotal = tot;
     }
   }
 
   /** 蜜蜂访问一朵花 */
   visit(flower, wantNectar, wantPollen) {
-    const p = flower.patch;
-    const take = Math.min(flower.nectar, wantNectar);
-    flower.nectar -= take;
-    const tp = Math.min(flower.pollen, wantPollen);
-    flower.pollen -= tp;
-    p.visits++;
+    const p = flower.patch, take = Math.min(flower.nectar, wantNectar); flower.nectar -= take;
+    const tp = Math.min(flower.pollen, wantPollen); flower.pollen -= tp; p.visits++;
     if (tp > 0 || take > 0) this.pollinations++;
-    return {
-      // 花蜜的含糖量决定它值不值得跑一趟 —— 蜂群的收益核算就基于此
-      nectar: take * 0.010 * p.spec.nectar,
-      pollen: tp * 0.004 * p.spec.pollen,
-      sugar: p.spec.sugar
-    };
+    // 花蜜的含糖量决定它值不值得跑一趟 —— 蜂群的收益核算就基于此
+    return { nectar: take * .010 * p.spec.nectar, pollen: tp * .004 * p.spec.pollen, sugar: p.spec.sugar };
   }
 
   /** 在地块内找一朵还没被占用、且有蜜的花 */
-  pickFlower(patch, near, beeId) {
-    let best = null, bestScore = -Infinity;
-    const n = patch.flowers.length;
-    const start = Math.floor(rng.next() * n);
+  pickFlower(p, near, beeId) {
+    let best = null, bestScore = -Infinity; const n = p.flowers.length, start = Math.floor(rng.next() * n);
     for (let k = 0; k < 26; k++) {
-      const f = patch.flowers[(start + k * 7) % n];
-      if (f.occupied != null && f.occupied !== beeId) continue;
-      const d = near ? Math.hypot(f.x - near.x, f.z - near.z) : 0;
-      const score = f.nectar * 2 + f.pollen - d * 0.004;
+      const f = p.flowers[(start + k * 7) % n]; if (f.occupied != null && f.occupied !== beeId) continue;
+      const d = near ? Math.hypot(f.x - near.x, f.z - near.z) : 0, score = f.nectar * 2 + f.pollen - d * .004;
       if (score > bestScore) { bestScore = score; best = f; }
     }
     return best;
   }
 
   /** 地块收益：含糖量 × 蜜量 ÷ 距离成本（蜜蜂据此决定跳不跳舞、跳多久） */
-  profitability(patch) {
-    if (patch.blooming < 0.05) return 0;
-    const mean = patch.nectarTotal / Math.max(1, patch.flowers.length);
-    const distCost = 1 / (1 + patch.dist / 1100);
-    return clamp(mean * patch.spec.sugar * 2.6 * distCost * (0.55 + patch.blooming * 0.45), 0, 1);
+  profitability(p) {
+    if (p.blooming < .05) return 0;
+    const mean = p.nectarTotal / Math.max(1, p.flowers.length), distCost = 1 / (1 + p.dist / 1100);
+    return clamp(mean * p.spec.sugar * 2.6 * distCost * (.55 + p.blooming * .45), 0, 1);
   }
-
-  totalBlooming() {
-    return this.patches.reduce((s, p) => s + p.blooming, 0);
-  }
+  totalBlooming() { return this.patches.reduce((s, p) => s + p.blooming, 0); }
 }
 
 /** 默认蜜源布局：不同方向、不同距离、不同花期 */
 export function seedDefaultPatches(flora) {
   const R = WORLD.foragingRange;
   const layout = [
-    ['rape', 0.35, 0.42, 200, 150],
-    ['apple', 2.10, 0.30, 150, 90],
-    ['dandelion', 3.55, 0.62, 190, 130],
-    ['clover', 4.75, 0.50, 210, 160],
-    ['lavender', 1.25, 0.85, 160, 110],
-    ['sunflower', 5.65, 0.72, 175, 70],
-    ['aster', 2.85, 0.95, 165, 100]
+    ['rape', .35, .42, 200, 420], ['apple', 2.10, .30, 150, 110], ['dandelion', 3.55, .62, 190, 260], ['clover', 4.75, .50, 210, 320],
+    ['lavender', 1.25, .85, 160, 340], ['sunflower', 5.65, .72, 190, 90], ['aster', 2.85, .95, 165, 260]
   ];
-  for (const [id, ang, distF, radius, count] of layout) {
-    const d = R[0] + (R[1] - R[0]) * distF;
-    flora.addPatch(id, Math.cos(ang) * d, Math.sin(ang) * d, radius, count);
-  }
+  for (const [id, ang, distF, radius, count] of layout) { const d = R[0] + (R[1] - R[0]) * distF; flora.addPatch(id, Math.cos(ang) * d, Math.sin(ang) * d, radius, count); }
 }

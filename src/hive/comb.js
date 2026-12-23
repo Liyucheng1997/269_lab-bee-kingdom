@@ -9,22 +9,15 @@
  * 巢内布局遵循真实的同心结构：中央球形子圈 → 花粉环 → 外围与上方的蜜圈。
  * ============================================================ */
 import * as THREE from 'three';
-import { HIVE, COLORS } from '../core/config.js';
+import { HIVE } from '../core/config.js';
 import { rng, clamp } from '../core/util.js';
-import { makeWaxTexture } from '../core/textures.js';
-import { buildLarvaGeometry, buildEggGeometry } from '../bee/geometry.js';
+import { CombView } from './combview.js';
 
 export const CELL = {
   EMPTY: 0, DIRTY: 1, EGG: 2, LARVA: 3, CAPPED_BROOD: 4,
   NECTAR: 5, HONEY: 6, POLLEN: 7
 };
 export const BROOD_CASTE = { WORKER: 0, DRONE: 1 };
-
-const _m = new THREE.Matrix4();
-const _q = new THREE.Quaternion();
-const _v = new THREE.Vector3();
-const _sc = new THREE.Vector3();
-const _c = new THREE.Color();
 
 export class Comb {
   constructor(scene) {
@@ -72,8 +65,10 @@ export class Comb {
             this.py[idx] = oy + y;
             this.pz[idx] = oz + zCell;
             this.nz[idx] = dir;
-            const dz = zc * 1.35;   // 子圈跨脾呈球形，故 z 方向加权
-            this.nestDist[idx] = Math.sqrt(x * x + (y - nestY) * (y - nestY) * 1.25 + dz * dz);
+            // 子圈跨脾呈球形，故 z 方向加权；球心落在靠巢门（也是观察窗）的那张脾上 ——
+            // 蜂群确实偏爱在朝阳、近巢门的一侧育儿
+            const dz = (zc - HIVE.combSpacing * (HIVE.combCount - 1) / 2) * 0.80;
+            this.nestDist[idx] = Math.sqrt(x * x * 0.80 + (y - nestY) * (y - nestY) * 1.25 + dz * dz) + (dir < 0 ? 1.6 : 0);
             this.heightRank[idx] = y;
             // 巢脾下缘与两侧边角造雄蜂房（更大）
             const edge = Math.abs(x) > HIVE.combW * 0.36 || y < HIVE.combTop - HIVE.combH * 0.82;
@@ -103,84 +98,8 @@ export class Comb {
     this.dirty = true;
     this.showContent = true;
 
-    this._buildMeshes();
-  }
-
-  /* ---------------- 渲染资源 ---------------- */
-  _buildMeshes() {
-    const waxTex = makeWaxTexture();
-    const R = this.pitch / Math.sqrt(3);   // 外接圆半径
-
-    // 巢房壁：六棱管
-    const wallGeo = new THREE.CylinderGeometry(R, R * 0.985, HIVE.cellDepth, 6, 1, true);
-    wallGeo.rotateX(Math.PI / 2);
-    wallGeo.rotateZ(Math.PI / 2);          // 顶点朝上、左右壁竖直
-    // 颜色逐实例给出（instanceColor），几何体本身没有顶点色属性，
-    // 所以这里不能开 vertexColors，否则着色器取到的是未定义的颜色。
-    this.wallMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff, roughness: 0.72, metalness: 0.0,
-      map: waxTex, side: THREE.DoubleSide
-    });
-    this.walls = new THREE.InstancedMesh(wallGeo, this.wallMat, this.total);
-    this.walls.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(this.total * 3).fill(1), 3);
-    this.walls.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.walls.frustumCulled = false;
-    this.walls.castShadow = false;
-    this.walls.receiveShadow = true;
-
-    // 巢房内容物：蜜/粉/封盖，用一个短的六棱柱表示
-    const fillGeo = new THREE.CylinderGeometry(R * 0.92, R * 0.92, 1, 6, 1, false);
-    fillGeo.rotateX(Math.PI / 2);
-    fillGeo.rotateZ(Math.PI / 2);
-    this.fillMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff, roughness: 0.45, metalness: 0.0
-    });
-    this.fills = new THREE.InstancedMesh(fillGeo, this.fillMat, this.total);
-    this.fills.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(this.total * 3).fill(1), 3);
-    this.fills.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.fills.frustumCulled = false;
-
-    // 幼虫与卵
-    this.larvaMesh = new THREE.InstancedMesh(
-      buildLarvaGeometry(),
-      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62 }),
-      1400);
-    this.larvaMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.larvaMesh.frustumCulled = false;
-
-    this.eggMesh = new THREE.InstancedMesh(
-      buildEggGeometry(),
-      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 }),
-      900);
-    this.eggMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.eggMesh.frustumCulled = false;
-
-    // 中脊
-    this.midribs = new THREE.Group();
-    const midMat = new THREE.MeshStandardMaterial({ color: 0xd9bd85, roughness: 0.8, map: waxTex });
-    for (let c = 0; c < HIVE.combCount; c++) {
-      const zc = (c - (HIVE.combCount - 1) / 2) * HIVE.combSpacing;
-      const g = new THREE.BoxGeometry(HIVE.combW, HIVE.combH, HIVE.midribT);
-      const m = new THREE.Mesh(g, midMat);
-      m.position.set(HIVE.origin[0], HIVE.origin[1] + HIVE.combTop - HIVE.combH / 2, HIVE.origin[2] + zc);
-      m.receiveShadow = true;
-      this.midribs.add(m);
-      // 上梁（框梁）
-      const bar = new THREE.Mesh(
-        new THREE.BoxGeometry(HIVE.combW + 6, 2.2, 6.2),
-        new THREE.MeshStandardMaterial({ color: 0x8a6a45, roughness: 0.9 }));
-      bar.position.set(HIVE.origin[0], HIVE.origin[1] + HIVE.combTop + 1.6, HIVE.origin[2] + zc);
-      bar.castShadow = true;
-      this.midribs.add(bar);
-    }
-
-    this.group = new THREE.Group();
-    this.group.add(this.walls, this.fills, this.larvaMesh, this.eggMesh, this.midribs);
-    this.queenCellGroup = new THREE.Group();
-    this.group.add(this.queenCellGroup);
-    this.scene.add(this.group);
-
-    this.waxTex = waxTex;
+    // 无场景时只跑模拟（回归测试用）
+    this.view = scene ? new CombView(scene, this) : null;
   }
 
   /* ---------------- 查询与操作 ---------------- */
@@ -326,147 +245,21 @@ export class Comb {
       kind, x, y, z, face, capped: false, alive: true, progress: 0, mesh: null, torn: false,
       age: kind === 'emergency' ? rng.range(4.0, 5.2) : 0
     };
-    // 花生状垂吊王台
-    const pts = [];
-    for (let i = 0; i <= 12; i++) {
-      const t = i / 12;
-      const r = 1.55 * Math.sin(Math.pow(t, 0.75) * Math.PI * 0.95) * (1 - t * 0.25) + 0.18;
-      pts.push(new THREE.Vector2(Math.max(0.1, r), t * 5.2));
-    }
-    const g = new THREE.LatheGeometry(pts, 10);
-    g.rotateX(Math.PI);     // 开口朝下
-    const mat = new THREE.MeshStandardMaterial({
-      color: 0xd8b478, roughness: 0.88, map: this.waxTex, side: THREE.DoubleSide
-    });
-    const mesh = new THREE.Mesh(g, mat);
-    mesh.position.set(x, y, z);
-    mesh.rotation.z = rng.range(-0.15, 0.15);
-    mesh.scale.setScalar(0.25);
-    mesh.castShadow = true;
-    qc.mesh = mesh;
-    this.queenCellGroup.add(mesh);
+    qc.mesh = this.view?.addQueenCell(qc) ?? null;
     this.queenCells.push(qc);
     return qc;
   }
 
   removeQueenCell(qc) {
     qc.alive = false;
-    if (qc.mesh) {
-      this.queenCellGroup.remove(qc.mesh);
-      qc.mesh.geometry.dispose();
-      qc.mesh.material.dispose();
-      qc.mesh = null;
-    }
+    this.view?.removeQueenCell(qc);
     const i = this.queenCells.indexOf(qc);
     if (i >= 0) this.queenCells.splice(i, 1);
   }
 
-  updateQueenCells() {
-    for (const qc of this.queenCells) {
-      if (!qc.mesh) continue;
-      qc.mesh.scale.setScalar(0.25 + 0.75 * clamp(qc.progress, 0, 1));
-      qc.mesh.material.color.setHex(qc.capped ? 0xc79a5e : 0xdcbd85);
-    }
-  }
+  updateQueenCells() { this.view?.updateQueenCells(this.queenCells); }
 
-  /* ---------------- 实例刷新 ---------------- */
-  refresh() {
-    const R = 1;
-    let larvaN = 0, eggN = 0, fillN = 0;
-    const cd = HIVE.cellDepth;
-    for (let i = 0; i < this.total; i++) {
-      const b = this.built[i];
-      // 巢房壁：按营造进度从房底往外长
-      if (b <= 0.02) {
-        _sc.set(0.001, 0.001, 0.001);
-        _m.compose(_v.set(this.px[i], this.py[i], this.pz[i]), _q.identity(), _sc);
-      } else {
-        const d = cd * b;
-        _sc.set(1, 1, b);
-        _v.set(this.px[i], this.py[i], this.pz[i] - this.nz[i] * (cd - d) / 2);
-        _m.compose(_v, _q.identity(), _sc);
-      }
-      this.walls.setMatrixAt(i, _m);
-
-      // 蜡色：新脾洁白，用过的脾（育过子）颜色变深
-      const used = this.content[i] === CELL.CAPPED_BROOD || this.content[i] === CELL.LARVA;
-      const t = used ? 0.55 : (this.nestDist[i] < 16 ? 0.3 : 0.05);
-      _c.setHex(COLORS.waxNew).lerp(new THREE.Color(COLORS.waxOld), t * (this.showContent ? 1 : 0.4));
-      this.walls.setColorAt(i, _c);
-
-      // 内容物
-      const ct = this.content[i];
-      if (ct === CELL.EMPTY || ct === CELL.EGG || !this.showContent) {
-        if (ct === CELL.EGG && this.showContent) {
-          // 卵：直立粘在房底
-          _v.set(this.px[i], this.py[i] - 0.1, this.pz[i] - this.nz[i] * cd * 0.34);
-          _q.identity();
-          _sc.set(1, 1, 1);
-          _m.compose(_v, _q, _sc);
-          if (eggN < 900) this.eggMesh.setMatrixAt(eggN++, _m);
-        }
-        continue;
-      }
-      // offset / depth 以「房底 0 → 房口 1」的归一化深度表示
-      let depth = 0.28, color = 0xffffff, offset = 0.0;
-      switch (ct) {
-        case CELL.DIRTY: depth = 0.12; color = 0x6b5a44; offset = 0.02; break;
-        case CELL.LARVA: {
-          // 幼虫蜷在房底，随日龄长大，第 6 天几乎充满整个巢房
-          const t2 = clamp((this.broodT[i] - 3) / 6, 0, 1);
-          const s = 0.5 + t2 * 0.95;
-          const norm = 0.16 + t2 * 0.24;
-          _v.set(this.px[i], this.py[i] - 0.16 * (1 - t2), this.pz[i] + this.nz[i] * (norm - 0.5) * cd);
-          _q.setFromAxisAngle(new THREE.Vector3(0, 0, 1), (i % 7) * 0.4);
-          _sc.set(s, s, s * 0.8);
-          _m.compose(_v, _q, _sc);
-          if (larvaN < 1400) this.larvaMesh.setMatrixAt(larvaN++, _m);
-          depth = 0.1; color = 0xf7f0dc; offset = 0.01;  // 房底的蜂王浆
-          break;
-        }
-        case CELL.CAPPED_BROOD:
-          // 封盖子：透气的褐色蜡盖，雄蜂房的盖明显凸起
-          depth = 0.14; color = this.broodCaste[i] === BROOD_CASTE.DRONE ? 0xa87f4a : COLORS.cappedBrood;
-          offset = this.broodCaste[i] === BROOD_CASTE.DRONE ? 0.90 : 0.85; break;
-        case CELL.NECTAR: {
-          // 未成熟的稀蜜积在房底，能透出琥珀色的光
-          const f = clamp(this.amount[i] / 0.42, 0, 1);
-          depth = 0.06 + f * 0.80; color = COLORS.nectar; offset = 0.02;
-          break;
-        }
-        case CELL.HONEY:
-          // 成熟封盖蜜：外面只看得见一层洁白的蜡盖
-          depth = 0.13; color = COLORS.cappedHoney; offset = 0.86; break;
-        case CELL.POLLEN: {
-          const f = clamp(this.amount[i] / 0.20, 0, 1);
-          depth = 0.10 + f * 0.72;
-          color = COLORS.pollenColors[i % COLORS.pollenColors.length];
-          offset = 0.02;
-          break;
-        }
-      }
-      _v.set(this.px[i], this.py[i], this.pz[i] + this.nz[i] * (offset + depth / 2 - 0.5) * cd);
-      _sc.set(1, 1, depth * cd);
-      _m.compose(_v, _q.identity(), _sc);
-      this.fills.setMatrixAt(fillN, _m);
-      _c.setHex(color);
-      // 封盖蜜是白色的蜡盖
-      if (ct === CELL.HONEY) _c.setHex(COLORS.cappedHoney);
-      this.fills.setColorAt(fillN, _c);
-      fillN++;
-    }
-
-    this.fills.count = fillN;
-    this.larvaMesh.count = larvaN;
-    this.eggMesh.count = eggN;
-    this.walls.instanceMatrix.needsUpdate = true;
-    this.walls.instanceColor.needsUpdate = true;
-    this.fills.instanceMatrix.needsUpdate = true;
-    this.fills.instanceColor.needsUpdate = true;
-    this.larvaMesh.instanceMatrix.needsUpdate = true;
-    this.eggMesh.instanceMatrix.needsUpdate = true;
-    this.dirty = false;
-  }
+  refresh() { this.view?.refresh(); this.dirty = false; }
 
   /** 播种一个已经发展了一段时间的蜂群：中央成片的子脾 + 花粉环 + 蜜圈 */
   seed(initialBuilt = 0.38) {

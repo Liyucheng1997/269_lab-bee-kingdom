@@ -6,42 +6,17 @@
  * 太阳一动，巢内舞蹈的角度就得跟着转 —— 必须算准。
  * ============================================================ */
 import * as THREE from 'three';
-import { WORLD, TIME, seasonOf } from '../core/config.js';
-import { rng, clamp, lerp, TAU, DEG, smoothstep, fbm2D } from '../core/util.js';
-import { makeGroundTexture, makeGlowTexture } from '../core/textures.js';
+import { TIME, HIVE, PHYSIO, seasonOf } from '../core/config.js';
+import { rng, clamp, lerp, TAU, DEG, smoothstep } from '../core/util.js';
+import { G } from '../render/shared.js';
+import { Atmosphere } from '../render/atmosphere.js';
 
 const LAT = 39.9 * DEG;   // 观察地纬度（北纬 40°，温带蜂场）
 
-const SKY_VERT = /* glsl */`
-  varying vec3 vDir;
-  void main() {
-    vDir = normalize(position);
-    vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    gl_Position = projectionMatrix * mv;
-  }`;
-
-const SKY_FRAG = /* glsl */`
-  varying vec3 vDir;
-  uniform vec3 uZenith, uHorizon, uGround, uSunColor, uSunDir;
-  uniform float uSunI, uHaze;
-  void main() {
-    vec3 d = normalize(vDir);
-    float h = clamp(d.y, -1.0, 1.0);
-    float t = pow(clamp(h, 0.0, 1.0), 0.55);
-    vec3 col = mix(uHorizon, uZenith, t);
-    col = mix(uGround, col, smoothstep(-0.06, 0.02, h));
-    // 日轮与日晕
-    float cosA = dot(d, normalize(uSunDir));
-    float disc = smoothstep(0.99965, 0.99992, cosA);
-    float glow = pow(max(cosA, 0.0), 220.0) * 0.55 + pow(max(cosA, 0.0), 12.0) * 0.16;
-    col += uSunColor * (disc * 12.0 + glow) * uSunI;
-    // 地平线附近的大气霾
-    col = mix(col, uHorizon * 1.06, uHaze * (1.0 - smoothstep(0.0, 0.35, h)) * 0.8);
-    gl_FragColor = vec4(col, 1.0);
-  }`;
+const _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3(), _p = new THREE.Vector3(), _c = new THREE.Color();
 
 export class Environment {
-  constructor(scene, renderer) {
+  constructor(scene, renderer, quality) {
     this.scene = scene;
     this.renderer = renderer;
 
@@ -56,7 +31,6 @@ export class Environment {
     this.rain = 0;
     this.cloud = 0.15;
     this.wind = 0.45;
-    this.windPhase = 0;
     this.weatherTimer = rng.range(4, 10);
 
     this.temp = 18;
@@ -64,249 +38,34 @@ export class Environment {
     this.sunAzimuth = 0;
     this.sunDir = new THREE.Vector3(0, 1, 0);
     this.daylight = 0;
+    this.dayAmt = 1; this.night = 0; this.exposure = 1; this.haze = 1; this.mist = 0;
+    this.ambient = new THREE.Color(1, 1, 1);
+    this.snow = 0;
 
-    this._buildSky();
-    this._buildLights();
-    this._buildGround();
-    this._buildScenery();
-    this._buildRain();
-    this.update(0);
-  }
-
-  /* ---------------- 天空 ---------------- */
-  _buildSky() {
-    const geo = new THREE.SphereGeometry(WORLD.groundR * 2.2, 32, 20);
-    this.skyMat = new THREE.ShaderMaterial({
-      vertexShader: SKY_VERT, fragmentShader: SKY_FRAG,
-      uniforms: {
-        uZenith: { value: new THREE.Color(0x2f6fc4) },
-        uHorizon: { value: new THREE.Color(0xbcd8f0) },
-        uGround: { value: new THREE.Color(0x5d6a52) },
-        uSunColor: { value: new THREE.Color(1, 0.92, 0.76) },
-        uSunDir: { value: new THREE.Vector3(0, 1, 0) },
-        uSunI: { value: 1 },
-        uHaze: { value: 0.35 }
-      },
-      side: THREE.BackSide, depthWrite: false, fog: false
-    });
-    this.sky = new THREE.Mesh(geo, this.skyMat);
-    this.sky.frustumCulled = false;
-    this.scene.add(this.sky);
-
-    // 星空
-    const N = 900;
-    const pos = new Float32Array(N * 3);
-    for (let i = 0; i < N; i++) {
-      const u = rng.range(-1, 1), a = rng.next() * TAU;
-      const r = Math.sqrt(1 - u * u);
-      const R = WORLD.groundR * 1.9;
-      pos[i * 3] = Math.cos(a) * r * R;
-      pos[i * 3 + 1] = Math.abs(u) * R;
-      pos[i * 3 + 2] = Math.sin(a) * r * R;
+    if (scene) {
+      this.atmosphere = new Atmosphere(renderer, scene, quality);
+      this._buildLights(quality);
     }
-    const sg = new THREE.BufferGeometry();
-    sg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    this.starMat = new THREE.PointsMaterial({
-      size: 9, color: 0xffffff, transparent: true, opacity: 0, sizeAttenuation: true, fog: false
-    });
-    this.stars = new THREE.Points(sg, this.starMat);
-    this.stars.frustumCulled = false;
-    this.scene.add(this.stars);
-
-    // 云
-    this.clouds = new THREE.Group();
-    const cloudTex = makeGlowTexture(128, 'rgba(255,255,255,1)', 'rgba(255,255,255,0)');
-    this.cloudMat = new THREE.SpriteMaterial({
-      map: cloudTex, transparent: true, opacity: 0.0, depthWrite: false, fog: false, color: 0xffffff
-    });
-    for (let i = 0; i < 26; i++) {
-      const s = new THREE.Sprite(this.cloudMat.clone());
-      const a = rng.next() * TAU, r = rng.range(600, WORLD.groundR * 1.3);
-      s.position.set(Math.cos(a) * r, rng.range(1400, 2600), Math.sin(a) * r);
-      const w = rng.range(700, 1800);
-      s.scale.set(w, w * rng.range(0.32, 0.5), 1);
-      s.userData.drift = rng.range(3, 9);
-      this.clouds.add(s);
-    }
-    this.scene.add(this.clouds);
+    this.computeSun(); this.computeTemp();
   }
 
   /* ---------------- 光照 ---------------- */
-  _buildLights() {
-    this.sun = new THREE.DirectionalLight(0xfff2dc, 3.0);
+  _buildLights(quality) {
+    this.sun = new THREE.DirectionalLight(0xffffff, 1);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
-    const d = 190;
-    const c = this.sun.shadow.camera;
-    c.left = -d; c.right = d; c.top = d; c.bottom = -d;
-    c.near = 10; c.far = 1400;
-    this.sun.shadow.bias = -0.0009;
-    this.sun.shadow.normalBias = 0.35;
-    this.sun.target.position.set(0, 60, 0);
+    this.sun.shadow.mapSize.set(quality.shadow, quality.shadow);
     this.scene.add(this.sun, this.sun.target);
-
-    this.hemi = new THREE.HemisphereLight(0xbfd8f5, 0x4a5a34, 1.1);
-    this.scene.add(this.hemi);
-
-    // 巢内补光：蜂箱本是全黑的，这里相当于剖面观察窗透进来的光，
-    // 否则巢脾上发生的一切都看不见。
-    // 作用范围刻意收得很小，免得这盏"观察灯"漏到草地上照出一片光斑
-    this.hiveLight = new THREE.PointLight(0xffdcae, 9000, 130, 2);
-    this.hiveLight.position.set(0, 84, 44);
-    this.scene.add(this.hiveLight);
-    this.hiveFill = new THREE.PointLight(0xffe8c8, 3600, 110, 2);
-    this.hiveFill.position.set(0, 76, -22);
-    this.scene.add(this.hiveFill);
-
-    this.scene.fog = new THREE.Fog(0xbcd8f0, WORLD.fogNear, WORLD.fogFar);
-  }
-
-  /* ---------------- 地面与植被 ---------------- */
-  /**
-   * 一簇草：几片向外弯垂、由根部深绿渐变到叶尖黄绿的草叶。
-   * 法线一律朝上，并把每个面片按正反两种绕序各画一次 ——
-   * 这样从任何角度看都是"正面"，不会被背面法线翻转成一片死黑。
-   */
-  _bladeTuft() {
-    const pos = [], nrm = [], col = [], uv = [], idx = [];
-    const BLADES = 4, SEGS = 3;
-    const root = new THREE.Color(0x3d5a20), tip = new THREE.Color(0x93bb58);
-    const c = new THREE.Color();
-    let base = 0;
-    for (let b = 0; b < BLADES; b++) {
-      const yaw = (b / BLADES) * TAU + rng.range(-0.35, 0.35);
-      const H = rng.range(7, 14);
-      const W = rng.range(0.55, 0.95);
-      const bend = rng.range(0.35, 1.1);
-      const dx = Math.cos(yaw), dz = Math.sin(yaw);
-      for (let i = 0; i <= SEGS; i++) {
-        const t = i / SEGS;
-        const w = W * Math.pow(1 - t, 0.75);
-        const y = H * Math.sin(t * 1.32) / Math.sin(1.32);
-        const out = bend * H * 0.26 * t * t;
-        const px = dx * out, pz = dz * out;
-        // 叶片宽度方向垂直于叶片朝向
-        const sx = -dz * w, sz = dx * w;
-        pos.push(px - sx, y, pz - sz, px + sx, y, pz + sz);
-        nrm.push(0, 1, 0, 0, 1, 0);
-        uv.push(0, t, 1, t);
-        c.copy(root).lerp(tip, t * 0.85 + rng.range(-0.08, 0.08));
-        col.push(c.r, c.g, c.b, c.r, c.g, c.b);
-      }
-      for (let i = 0; i < SEGS; i++) {
-        const o = base + i * 2;
-        idx.push(o, o + 1, o + 2, o + 2, o + 1, o + 3);
-        idx.push(o + 2, o + 1, o, o + 3, o + 1, o + 2);   // 反面
-      }
-      base += (SEGS + 1) * 2;
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    g.setIndex(idx);
-    return g;
-  }
-
-  _buildGround() {
-    const tex = makeGroundTexture();
-    const geo = new THREE.CircleGeometry(WORLD.groundR, 72);
-    geo.rotateX(-Math.PI / 2);
-    // 轻微起伏，避免一览无余的平板
-    const p = geo.attributes.position;
-    for (let i = 0; i < p.count; i++) {
-      const x = p.getX(i), z = p.getZ(i);
-      const d = Math.hypot(x, z);
-      p.setY(i, (fbm2D(x / 900, z / 900, 3, 3) - 0.5) * 90 * smoothstep(200, 1400, d));
-    }
-    geo.computeVertexNormals();
-    this.groundMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.96, metalness: 0 });
-    this.ground = new THREE.Mesh(geo, this.groundMat);
-    this.ground.receiveShadow = true;
-    this.scene.add(this.ground);
-
-    // 草丛：每一簇由几片弯曲收尖的草叶组成，
-    // 法线一律朝上，这样从任意角度看都不会出现忽明忽暗的黑片。
-    const gg = this._bladeTuft();
-
-    const N = 7000;
-    this.grass = new THREE.InstancedMesh(gg, new THREE.MeshStandardMaterial({
-      vertexColors: true, roughness: 0.92, side: THREE.FrontSide
-    }), N);
-    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), s = new THREE.Vector3();
-    this.grassBase = [];
-    for (let i = 0; i < N; i++) {
-      const a = rng.next() * TAU;
-      const r = 45 + Math.pow(rng.next(), 0.62) * 1700;
-      v.set(Math.cos(a) * r, 0, Math.sin(a) * r);
-      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rng.next() * TAU);
-      const sc = rng.range(0.7, 1.8);
-      s.set(sc, sc * rng.range(0.7, 1.4), sc);
-      m4.compose(v, q, s);
-      this.grass.setMatrixAt(i, m4);
-      this.grassBase.push({ v: v.clone(), q: q.clone(), s: s.clone(), ph: rng.next() * TAU });
-    }
-    this.grass.castShadow = false;
-    this.grass.receiveShadow = true;
-    this.scene.add(this.grass);
-  }
-
-  _buildScenery() {
-    // 远景的几棵树，用来提供尺度参照
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b5236, roughness: 0.95 });
-    const leafMat = new THREE.MeshStandardMaterial({ color: 0x4a7433, roughness: 0.9 });
-    const g = new THREE.Group();
-    for (let i = 0; i < 16; i++) {
-      const a = rng.next() * TAU;
-      const r = rng.range(1500, 3400);
-      const h = rng.range(180, 420);
-      const t = new THREE.Mesh(new THREE.CylinderGeometry(h * 0.045, h * 0.075, h, 6), trunkMat);
-      t.position.set(Math.cos(a) * r, h / 2, Math.sin(a) * r);
-      t.castShadow = true;
-      g.add(t);
-      for (let k = 0; k < 4; k++) {
-        const f = new THREE.Mesh(new THREE.IcosahedronGeometry(h * rng.range(0.22, 0.34), 1), leafMat);
-        f.position.set(
-          t.position.x + rng.range(-h * 0.16, h * 0.16),
-          h * rng.range(0.72, 1.05),
-          t.position.z + rng.range(-h * 0.16, h * 0.16));
-        f.castShadow = true;
-        g.add(f);
-      }
-    }
-    this.scene.add(g);
-    this.scenery = g;
-
-    // 雄蜂集结区（DCA）的空域标记
-    const dcaGeo = new THREE.TorusGeometry(WORLD.dcaRadius, 3.5, 6, 40);
-    dcaGeo.rotateX(Math.PI / 2);
-    this.dcaMarker = new THREE.Mesh(dcaGeo, new THREE.MeshBasicMaterial({
-      color: 0x9a86ff, transparent: true, opacity: 0.18, depthWrite: false
-    }));
-    this.dcaMarker.position.set(WORLD.dcaCenter[0], WORLD.dcaCenter[1], WORLD.dcaCenter[2]);
-    this.dcaMarker.visible = false;
-    this.scene.add(this.dcaMarker);
-  }
-
-  _buildRain() {
-    const N = 2400;
-    const pos = new Float32Array(N * 3);
-    this.rainVel = new Float32Array(N);
-    for (let i = 0; i < N; i++) {
-      pos[i * 3] = rng.range(-900, 900);
-      pos[i * 3 + 1] = rng.range(0, 900);
-      pos[i * 3 + 2] = rng.range(-900, 900);
-      this.rainVel[i] = rng.range(700, 1300);
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    this.rainMat = new THREE.PointsMaterial({
-      color: 0xaecbe0, size: 5.5, transparent: true, opacity: 0, depthWrite: false, sizeAttenuation: true
-    });
-    this.rainPts = new THREE.Points(g, this.rainMat);
-    this.rainPts.frustumCulled = false;
-    this.scene.add(this.rainPts);
+    // 巢内补光：蜂箱本是全黑的，这里相当于从剖面观察窗斜射进来的一束暖光，
+    // 蜜蜂在脾面上投下影子，层次才出得来
+    const O = HIVE.origin;
+    this.hiveSpot = new THREE.SpotLight(0xffd2a0, 1, 260, .46, .8, 1.2);
+    this.hiveSpot.position.set(O[0] - 54, O[1] + 36, O[2] + 112);
+    this.hiveSpot.target.position.set(O[0], O[1] + 18, O[2]);
+    this.hiveSpot.castShadow = true; this.hiveSpot.shadow.mapSize.set(2048, 2048);
+    this.hiveSpot.shadow.camera.near = 50; this.hiveSpot.shadow.camera.far = 200; this.hiveSpot.shadow.bias = -.0006; this.hiveSpot.shadow.normalBias = .03;
+    this.scene.add(this.hiveSpot, this.hiveSpot.target);
+    this.lamp = new THREE.PointLight(0xff9a3c, 1, 260, 1.7);
+    this.scene.add(this.lamp);
   }
 
   /* ---------------- 天文 ---------------- */
@@ -374,93 +133,65 @@ export class Environment {
     this.wind = clamp(this.wind + rng.range(-0.25, 0.25) * simHours, 0.1, 1.6);
   }
 
-  /** 适宜采集的条件（真实蜜蜂：气温 >12°C、无雨、有光） */
+  /** 适宜采集的条件（真实蜜蜂：气温约 10–12°C 以上、无雨、有光） */
   canForage() {
-    return this.temp > 12 && this.rain < 0.35 && this.sunAltitude > 0.02;
+    return this.temp > PHYSIO.forageMinTemp && this.rain < 0.35 && this.sunAltitude > 0.02;
   }
 
-  update(dt) {
+  /**
+   * @param {number} dt 真实秒
+   * @param {{camera:THREE.Camera, focus:THREE.Vector3, dist:number, hive:object}} view 镜头信息（决定阴影范围）
+   */
+  update(dt, view) {
     this.computeSun();
     this.computeTemp();
-    this.windPhase += dt * (0.7 + this.wind);
-
     const alt = this.sunAltitude;
-    const day = clamp(alt * 3.2 + 0.1, 0, 1);
-    const dusk = smoothstep(-0.22, 0.16, alt) * (1 - smoothstep(0.12, 0.45, alt));
+    // 季节权重（平滑过渡）
+    const d = this.dayOfYear, w = c => { let k = Math.abs(d - c); k = Math.min(k, 365 - k); return clamp((68 - k) / 45, 0, 1); };
+    const S = G.uSeason.value.set(w(105), w(197), w(289), w(15)); S.multiplyScalar(1 / Math.max(.001, S.x + S.y + S.z + S.w));
+    const mean = 13.5 + 11.5 * Math.cos(TAU * (this.dayOfYear - 205) / 365), target = clamp((5.2 - mean) / 2.6, 0, 1) * clamp(S.w * .9 + this.rain * .3, 0, 1);
+    this.snow = this.snow + (target - this.snow) * (1 - Math.exp(-dt * .35)); if (this._snap !== false) { this.snow = target; this._snap = false; }
+    G.uSnow.value = this.snow; G.uWet.value += ((this.temp > 2 ? this.rain : 0) - G.uWet.value) * (1 - Math.exp(-dt * .5));
+    G.uTime.value += dt; G.uWind.value.z = .28 + this.wind * .62 + this.rain * .3; G.uWind.value.w += dt * (.75 + this.wind * .5);
 
-    // 天空配色随太阳高度变化
-    const zenithDay = new THREE.Color(0x2c6cc6), zenithNight = new THREE.Color(0x070d1c);
-    const horDay = new THREE.Color(0xc2dcef), horNight = new THREE.Color(0x131c2e);
-    const duskC = new THREE.Color(0xf58a3c);
-    const u = this.skyMat.uniforms;
-    u.uZenith.value.copy(zenithNight).lerp(zenithDay, day);
-    u.uHorizon.value.copy(horNight).lerp(horDay, day).lerp(duskC, dusk * 0.75);
-    u.uGround.value.setHex(0x3c4433).multiplyScalar(0.35 + day * 0.75);
-    u.uSunDir.value.copy(this.sunDir);
-    u.uSunI.value = clamp(day * 1.3, 0, 1.3);
-    u.uSunColor.value.setRGB(1, lerp(0.62, 0.94, day), lerp(0.36, 0.80, day));
-    u.uHaze.value = 0.25 + this.cloud * 0.5;
+    this.dayAmt = smoothstep(-.03, .16, alt); this.night = smoothstep(.02, -.16, alt); G.uDay.value = this.dayAmt;
+    // 太阳落山后由月光接班（同一盏方向光）
+    const moon = alt < -.075, L = G.uSunDir.value.copy(this.sunDir), T = Atmosphere.sunTransmittance(Math.max(alt, -.02));
+    const cl = 1 - this.cloud * .78, rise = smoothstep(-.03, .035, alt);
+    G.uSunCol.value.setRGB(T[0] * 21 * rise, T[1] * 21 * rise, T[2] * 21 * rise);
+    if (!this.atmosphere) return;
+    const md = this.atmosphere.skyMat.uniforms.uMoonDir.value; { const a = this.hour / 24 * TAU; md.set(Math.sin(a) * .62, .55 + .2 * Math.cos(a), .62).normalize(); }
+    const dir = moon ? md : L;
+    if (moon) { const k = smoothstep(-.075, -.2, alt) * (1 - this.cloud * .7); this.sun.color.setRGB(.42, .58, 1); this.sun.intensity = .85 * k; }
+    else { this.sun.color.copy(G.uSunCol.value).multiplyScalar(1 / 21); this.sun.intensity = 12.5 * cl * smoothstep(-.075, -.02, alt); }
 
-    // 阴天让天空变灰
-    if (this.cloud > 0.2) {
-      const grey = new THREE.Color(0x9aa4ad).multiplyScalar(0.35 + day * 0.65);
-      u.uZenith.value.lerp(grey, this.cloud * 0.6);
-      u.uHorizon.value.lerp(grey, this.cloud * 0.5);
+    /* 阴影盒随镜头伸缩：贴近看一只蜂时极细腻，远望时覆盖整片草甸 */
+    if (view) {
+      const R = clamp(view.dist * 1.15, 7, 1500), c = this.sun.shadow.camera, f = view.focus, back = Math.max(R * 3, 700);
+      if (Math.abs(c.right - R) > R * .06) { c.left = -R; c.right = R; c.top = R; c.bottom = -R; c.near = 1; c.far = back * 2; c.updateProjectionMatrix(); this._R = R; }
+      const RR = this._R || R, texel = 2 * RR / this.sun.shadow.mapSize.x;
+      this.sun.shadow.bias = -.00012 - .00000035 * RR; this.sun.shadow.normalBias = texel * 1.1; this.sun.shadow.radius = RR < 60 ? 2.2 : 1.6;
+      // 沿光线正交平面按纹素对齐，避免阴影边缘爬动
+      const z = _z.copy(dir), x = _x.set(0, 1, 0).cross(z).normalize(), y = _y.crossVectors(z, x), a = Math.round(f.dot(x) / texel) * texel, b = Math.round(f.dot(y) / texel) * texel, k = f.dot(z);
+      this.sun.target.position.set(0, 0, 0).addScaledVector(x, a).addScaledVector(y, b).addScaledVector(z, k);
+      this.sun.position.copy(this.sun.target.position).addScaledVector(dir, back);
+      const near = view.camera.position.distanceTo(_p.set(...HIVE.origin)) < 700;
+      this.hiveSpot.castShadow = near;
+      if (view.hive?.lampPos) this.lamp.position.copy(view.hive.lampPos);
     }
+    const flick = 1 + .05 * Math.sin(G.uTime.value * 11) + .04 * Math.sin(G.uTime.value * 23.7);
+    this.lamp.intensity = lerp(0, 330, 1 - smoothstep(-.02, .14, alt)) * flick;
+    this.hiveSpot.intensity = lerp(260, 1650, this.dayAmt);
+    if (view?.hive?.flame) { const k = (1 - smoothstep(-.02, .14, alt)) * flick; view.hive.flame.color.setRGB(9 * k + .25, 3.6 * k + .10, .7 * k + .03); view.hive.lampGlass.emissive.setRGB(.9 * k, .38 * k, .08 * k); }
 
-    // 太阳光
-    const sunI = clamp(alt * 4.0, 0, 1) * (1 - this.cloud * 0.72);
-    this.sun.intensity = sunI * 3.4;
-    this.sun.color.setRGB(1, lerp(0.66, 0.96, clamp(alt * 3, 0, 1)), lerp(0.42, 0.86, clamp(alt * 3, 0, 1)));
-    this.sun.position.copy(this.sunDir).multiplyScalar(700).add(new THREE.Vector3(0, 60, 0));
-    this.hemi.intensity = 0.28 + day * 1.15;
-    this.hemi.color.setHex(0x9fc0e8).lerp(new THREE.Color(0x24304a), 1 - day);
-    this.hiveLight.intensity = 1800 + day * 3400;
-    this.hiveFill.intensity = 700 + day * 1400;
-
-    // 雾随光照与天气变化
-    this.scene.fog.color.copy(u.uHorizon.value);
-    this.renderer.setClearColor(u.uHorizon.value);
-    this.scene.fog.near = lerp(500, WORLD.fogNear, 1 - this.cloud * 0.5);
-    this.scene.fog.far = lerp(2600, WORLD.fogFar, 1 - this.cloud * 0.45);
-
-    // 星星与云
-    this.starMat.opacity = clamp(-alt * 5.5, 0, 0.9) * (1 - this.cloud);
-    for (const c of this.clouds.children) {
-      c.material.opacity = clamp(this.cloud * 0.85, 0, 0.8);
-      c.material.color.setRGB(1, 1, 1).multiplyScalar(0.35 + day * 0.7).lerp(new THREE.Color(0x8b8f96), this.rain * 0.5);
-      c.position.x += c.userData.drift * dt * this.wind;
-      if (c.position.x > WORLD.groundR * 1.4) c.position.x = -WORLD.groundR * 1.4;
-    }
-
-    // 雨
-    this.rainMat.opacity = this.rain * 0.55;
-    if (this.rain > 0.02) {
-      const p = this.rainPts.geometry.attributes.position;
-      for (let i = 0; i < p.count; i++) {
-        let y = p.getY(i) - this.rainVel[i] * dt;
-        if (y < 0) { y = 900; p.setX(i, rng.range(-900, 900)); p.setZ(i, rng.range(-900, 900)); }
-        p.setY(i, y);
-      }
-      p.needsUpdate = true;
-    }
-
-    // 草随风起伏
-    if (this.grassBase) {
-      const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), axis = new THREE.Vector3(1, 0, 0);
-      const step = 6;
-      this._grassCursor = ((this._grassCursor || 0) + 1) % step;
-      for (let i = this._grassCursor; i < this.grassBase.length; i += step) {
-        const b = this.grassBase[i];
-        const sway = Math.sin(this.windPhase * 1.6 + b.ph + b.v.x * 0.01) * 0.10 * this.wind;
-        q.setFromAxisAngle(axis, sway).multiply(b.q);
-        m4.compose(b.v, q, b.s);
-        this.grass.setMatrixAt(i, m4);
-      }
-      this.grass.instanceMatrix.needsUpdate = true;
-    }
-
-    this.sky.position.set(0, 0, 0);
+    this.atmosphere.update(dt, { cloud: this.cloud, rain: this.rain, night: this.night, wind: this.wind });
+    const gnd = this.atmosphere.skyMat.uniforms.uGround.value, gl = clamp(alt * 2.2, 0, 1) * cl; gnd.setRGB(.010 + .30 * gl * T[0], .014 + .36 * gl * T[1], .010 + .10 * gl * T[2]); if (this.snow > 0) gnd.lerp(_c.setRGB(.9 * gl + .02, .95 * gl + .02, 1.05 * gl + .03), this.snow * .8);
+    this.ambient.setRGB(lerp(.03, .9, this.dayAmt), lerp(.045, .98, this.dayAmt), lerp(.09, 1.08, this.dayAmt)).multiplyScalar(1 - this.rain * .3);
+    // 曝光：像相机的自动测光一样随昼夜调节
+    const ev = lerp(lerp(3.8, 1.0, smoothstep(-.17, -.01, alt)), .60, smoothstep(-.01, .34, alt)); this.exposure = ev * (1 + this.cloud * .30 - this.rain * .12);
+    this.haze = .52 + this.cloud * .5 + this.rain * 1.7 + smoothstep(.35, .0, Math.abs(alt)) * .35;
+    const dawn = smoothstep(this.sunrise - 1.5, this.sunrise + .2, this.hour) * (1 - smoothstep(this.sunrise + 1.2, this.sunrise + 3.4, this.hour));
+    this.mist = dawn * (.62 - this.wind * .25) + this.rain * .30 + this.night * .14;
   }
 
   /** 方向 → 方位角（自正北顺时针，与太阳方位角同一坐标） */

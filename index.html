@@ -3,232 +3,149 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>蜜蜂王国模拟器 · Bee Kingdom Simulator</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>🐝</text></svg>" />
+  <title>蜜蜂王国</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 2l12 7v14l-12 7L4 23V9z' fill='%23ffb340'/><path d='M16 9l6 3.5v7L16 23l-6-3.5v-7z' fill='%232a1705'/></svg>" />
+  <link rel="stylesheet" href="/src/ui/glass.css" />
   <link rel="stylesheet" href="/src/styles.css" />
 </head>
-<body>
+<body class="intro">
+  <svg width="0" height="0" style="position:absolute">
+    <symbol id="i-colony" viewBox="0 0 24 24"><path d="M12 3l4.3 2.5v5L12 13l-4.3-2.5v-5zM7.7 10.5L12 13v5l-4.3 2.5L3.4 18v-5zM16.3 10.5l4.3 2.5v5l-4.3 2.5L12 18v-5z"/></symbol>
+    <symbol id="i-tune" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5"/></symbol>
+    <symbol id="i-film" viewBox="0 0 24 24"><rect x="3" y="6" width="12.5" height="12" rx="2.5"/><path d="M15.5 10.5L21 7.5v9l-5.5-3"/></symbol>
+    <symbol id="i-bee" viewBox="0 0 24 24"><ellipse cx="12" cy="14" rx="4" ry="6"/><path d="M8.3 12h7.4M8.2 15.5h7.6M9 9.5C5 9 2.8 6.4 4 4.8c1.4-1.700 5 .4 6.300 3.600M15 9.500c4-.5 6.200-3.100 5-4.700-1.400-1.700-5 .4-6.300 3.600"/></symbol>
+    <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM15.500 9a4.500 4.500 0 010 6M18 6.500a8 8 0 010 11"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><path d="M9 9a3 3 0 115 2.200c-1.200.9-2 1.500-2 2.800M12 17.500v.1"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M12 3l8 4.600v8.800L12 21l-8-4.600V7.600z"/></symbol>
+    <symbol id="i-flower" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.400"/><path d="M12 9.600c-3-3-1.500-6.100 0-6.100s3 3.100 0 6.100zM12 14.400c3 3 1.500 6.100 0 6.100s-3-3.100 0-6.100zM9.600 12c-3 3-6.100 1.500-6.100 0s3.100-3 6.100 0zM14.400 12c3-3 6.100-1.500 6.100 0s-3.100 3-6.100 0z"/></symbol>
+  </svg>
   <div id="app">
     <canvas id="scene"></canvas>
+    <div id="labels"></div>
 
-    <!-- 加载遮罩 -->
-    <div id="loader">
-      <div class="loader-inner">
-        <div class="hex-spinner"><span></span><span></span><span></span></div>
-        <h1>蜜蜂王国</h1>
-        <p id="loader-text">正在营造蜂巢…</p>
+    <div id="loader"><div class="loader-inner"><div class="hex"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><p id="loader-text">正在营造蜂巢…</p></div></div>
+
+    <!-- 片头 -->
+    <div id="title">
+      <div class="tt">
+        <h1><span>蜜</span><span>蜂</span><span>王</span><span>国</span></h1>
+        <p>一个由上千个微小决定组成的生命</p>
+        <div class="tb">
+          <button class="lg-pill primary big" id="t-play"><svg><use href="#i-bee" /></svg>化身工蜂</button>
+          <button class="lg-pill big" id="t-watch">观察蜂群</button>
+          <button class="lg-pill big" id="t-film"><svg><use href="#i-film" /></svg>纪录片模式</button>
+        </div>
       </div>
     </div>
 
-    <!-- 顶栏 -->
-    <header id="topbar">
-      <div class="brand">
-        <span class="bee-logo">🐝</span>
-        <div>
-          <strong>蜜蜂王国模拟器</strong>
-          <em>Apis mellifera · 群体生态仿真</em>
-        </div>
-      </div>
-
-      <div class="clock-block">
-        <div class="clock-row">
-          <span id="season-badge" class="badge">春</span>
-          <span id="date-text">第 1 天</span>
-          <span id="time-text">08:00</span>
-          <span id="weather-text">☀️ 晴 22°C</span>
-        </div>
-        <div id="daylight-bar"><div id="daylight-fill"></div><div id="daylight-cursor"></div></div>
-      </div>
-
-      <div class="speed-block">
-        <span class="lbl">时间流速</span>
-        <div class="speed-btns" id="speed-btns">
-          <button data-speed="0" title="暂停">❚❚</button>
-          <button data-speed="1">1×</button>
-          <button data-speed="10" class="active">10×</button>
-          <button data-speed="60">60×</button>
-          <button data-speed="240">240×</button>
-        </div>
+    <!-- 顶部：时间 -->
+    <header id="topbar" class="lg-card hi">
+      <span id="season-badge" class="lg-chip accent">春</span>
+      <strong id="time-text">08:00</strong>
+      <span id="date-text">第 1 天</span>
+      <div id="daylight-bar"><div id="daylight-fill"></div><div id="daylight-cursor"></div></div>
+      <span id="weather-text">晴 22°C</span>
+      <div class="lg-seg" id="speed-btns">
+        <button data-speed="0" title="暂停（空格）">暂停</button><button data-speed="1" title="慢放，看清每个动作">1×</button><button data-speed="10" class="on">10×</button><button data-speed="60">60×</button><button data-speed="240">240×</button>
       </div>
     </header>
 
-    <!-- 左侧：蜂群状态 -->
-    <aside id="panel-left" class="panel">
-      <div class="panel-head">
-        <h2>蜂群状态</h2>
-        <button class="collapse" data-target="panel-left">–</button>
-      </div>
-      <div class="panel-body">
-        <section class="stat-group">
-          <h3>种群 <span class="hint" id="pop-total">0</span></h3>
-          <div class="caste-row" data-caste="queen">
-            <span class="dot queen"></span><span class="nm">蜂王</span>
-            <span class="val" id="pop-queen">0</span>
-          </div>
-          <div class="caste-row" data-caste="worker">
-            <span class="dot worker"></span><span class="nm">工蜂</span>
-            <span class="val" id="pop-worker">0</span>
-          </div>
-          <div class="caste-row" data-caste="drone">
-            <span class="dot drone"></span><span class="nm">雄蜂</span>
-            <span class="val" id="pop-drone">0</span>
-          </div>
-        </section>
-
-        <section class="stat-group">
-          <h3>工蜂分工 <span class="hint">日龄多态</span></h3>
-          <div id="task-bars"></div>
-        </section>
-
-        <section class="stat-group">
-          <h3>子脾发育</h3>
-          <div id="brood-bars"></div>
-        </section>
-
-        <section class="stat-group">
-          <h3>贮藏</h3>
-          <div class="meter-row">
-            <span class="nm">蜂蜜</span>
-            <div class="meter"><div class="fill honey" id="honey-fill"></div></div>
-            <span class="val" id="honey-val">0 g</span>
-          </div>
-          <div class="meter-row">
-            <span class="nm">花粉</span>
-            <div class="meter"><div class="fill pollen" id="pollen-fill"></div></div>
-            <span class="val" id="pollen-val">0 g</span>
-          </div>
-          <div class="meter-row">
-            <span class="nm">巢脾</span>
-            <div class="meter"><div class="fill wax" id="comb-fill"></div></div>
-            <span class="val" id="comb-val">0%</span>
-          </div>
-          <div class="kv"><span>昨日进蜜 / 耗蜜</span><b id="honey-flow">— / —</b></div>
-          <div class="kv" title="蜂数相对已造巢脾的承载力。蜂多脾少会促使工蜂造新脾，进一步拥挤则引发分蜂。">
-            <span>拥挤度</span><b id="crowding-val">—</b>
-          </div>
-          <div class="kv"><span>在野外采集</span><b id="field-count">0 只</b></div>
-        </section>
-
-        <section class="stat-group">
-          <h3>巢温调节</h3>
-          <div class="temp-gauge">
-            <div class="temp-track">
-              <div class="temp-ideal"></div>
-              <div class="temp-needle" id="temp-needle"></div>
-            </div>
-            <div class="temp-nums">
-              <span>20°</span><span class="ideal-lbl">育儿区 34–35°</span><span>40°</span>
-            </div>
-          </div>
-          <div class="kv"><span>巢内温度</span><b id="hive-temp">34.8 °C</b></div>
-          <div class="kv"><span>扇风工蜂</span><b id="fanner-count">0</b></div>
-        </section>
-
-        <section class="stat-group">
-          <h3>蜂王</h3>
-          <div class="kv"><span>状态</span><b id="queen-state">已交尾</b></div>
-          <div class="kv"><span>日龄</span><b id="queen-age">0 天</b></div>
-          <div class="kv"><span>产卵</span><b id="queen-lay">0 粒/日</b></div>
-          <div class="kv"><span>交尾雄蜂</span><b id="queen-mates">0 只</b></div>
-          <div class="kv"><span>蜂王信息素</span><b id="qmp-level">100%</b></div>
-        </section>
-
-        <section class="stat-group">
-          <h3>采集</h3>
-          <div class="kv"><span>今日出勤</span><b id="trips-today">0 架次</b></div>
-          <div class="kv"><span>访花次数</span><b id="visits-total">0</b></div>
-          <div class="kv"><span>摇摆舞</span><b id="dance-count">0 次</b></div>
-          <div class="kv"><span>已知蜜源</span><b id="known-patches">0 处</b></div>
-        </section>
-      </div>
-    </aside>
-
-    <!-- 右侧：控制 -->
-    <aside id="panel-right" class="panel">
-      <div class="panel-head">
-        <h2>观察与干预</h2>
-        <button class="collapse" data-target="panel-right">–</button>
-      </div>
-      <div class="panel-body">
-        <section class="stat-group">
-          <h3>镜头</h3>
-          <div class="btn-grid" id="camera-btns">
-            <button data-cam="overview" class="active">全景</button>
-            <button data-cam="hive">巢脾剖面</button>
-            <button data-cam="entrance">巢门</button>
-            <button data-cam="dance">舞蹈区</button>
-            <button data-cam="field">花田</button>
-            <button data-cam="dca">交尾场</button>
-          </div>
-          <button class="wide" id="btn-follow">跟随选中的蜜蜂</button>
-        </section>
-
-        <section class="stat-group">
-          <h3>可视化图层</h3>
-          <label class="chk"><input type="checkbox" id="tg-dance" checked><span>摇摆舞路径</span></label>
-          <label class="chk"><input type="checkbox" id="tg-trail"><span>飞行轨迹</span></label>
-          <label class="chk"><input type="checkbox" id="tg-pheromone"><span>信息素场</span></label>
-          <label class="chk"><input type="checkbox" id="tg-cellinfo" checked><span>巢房内容着色</span></label>
-          <label class="chk"><input type="checkbox" id="tg-labels" checked><span>场景标注</span></label>
-          <label class="chk"><input type="checkbox" id="tg-wall"><span>显示蜂箱外壁</span></label>
-        </section>
-
-        <section class="stat-group">
-          <h3>事件</h3>
-          <div class="btn-grid">
-            <button id="ev-flowers">播撒花丛</button>
-            <button id="ev-rain">切换降雨</button>
-            <button id="ev-hornet">胡蜂入侵</button>
-            <button id="ev-swarm">诱发分蜂</button>
-            <button id="ev-queenless">失王</button>
-            <button id="ev-harvest">取蜜</button>
-          </div>
-        </section>
-
-        <section class="stat-group" id="inspector">
-          <h3>个体档案</h3>
-          <div class="inspect-empty" id="inspect-empty">点击场景中的任意一只蜜蜂查看它的身份、日龄、当前任务与载重。</div>
-          <div class="inspect-card" id="inspect-card" hidden>
-            <div class="ic-head"><span class="ic-icon" id="ic-icon">🐝</span>
-              <div><b id="ic-name">工蜂 #0</b><em id="ic-caste">Apis mellifera ♀</em></div>
-            </div>
-            <div class="kv"><span>日龄</span><b id="ic-age">—</b></div>
-            <div class="kv"><span>职务</span><b id="ic-task">—</b></div>
-            <div class="kv"><span>行为</span><b id="ic-state">—</b></div>
-            <div class="kv"><span>蜜囊</span><b id="ic-nectar">—</b></div>
-            <div class="kv"><span>花粉筐</span><b id="ic-pollen">—</b></div>
-            <div class="kv"><span>飞行里程</span><b id="ic-dist">—</b></div>
-            <div class="kv"><span>寿命预期</span><b id="ic-life">—</b></div>
-          </div>
-        </section>
-
-        <section class="stat-group">
-          <h3>蜜源分布</h3>
-          <div id="patch-list" class="patch-list"></div>
-        </section>
-      </div>
-    </aside>
-
-    <!-- 事件日志 -->
-    <div id="log-panel">
-      <div class="log-head"><span>蜂巢日志</span><button id="log-toggle">–</button></div>
-      <ul id="log-list"></ul>
+    <div id="corner-l"><button class="lg-pill" id="tab-left"><svg><use href="#i-colony" /></svg>蜂群 <b id="mini-pop">0</b><i>·</i>蜜 <b id="mini-honey">0</b> g</button></div>
+    <div id="corner-r">
+      <button class="lg-pill icon" id="btn-sound" title="声音"><svg><use href="#i-sound" /></svg></button>
+      <button class="lg-pill icon" id="help-btn" title="说明"><svg><use href="#i-help" /></svg></button>
+      <button class="lg-pill" id="tab-right"><svg><use href="#i-tune" /></svg>干预与设置</button>
     </div>
 
-    <!-- 场景标注层 -->
-    <div id="labels"></div>
+    <!-- 左：蜂群档案 -->
+    <aside id="panel-left" class="panel lg-card hi" hidden>
+      <section><h3>种群 <span id="pop-total">0</span></h3>
+        <div class="trio"><div><b id="pop-queen">0</b><span>蜂王</span></div><div><b id="pop-worker">0</b><span>工蜂</span></div><div><b id="pop-drone">0</b><span>雄蜂</span></div></div></section>
+      <section><h3>工蜂分工 <em>随日龄更替</em></h3><div id="task-bars"></div></section>
+      <section><h3>子脾发育</h3><div id="brood-bars"></div></section>
+      <section><h3>贮藏</h3>
+        <div class="meter-row"><span>蜂蜜</span><div class="lg-meter"><i id="honey-fill"></i></div><b id="honey-val">0 g</b></div>
+        <div class="meter-row"><span>花粉</span><div class="lg-meter"><i id="pollen-fill"></i></div><b id="pollen-val">0 g</b></div>
+        <div class="meter-row"><span>巢脾</span><div class="lg-meter"><i id="comb-fill"></i></div><b id="comb-val">0%</b></div>
+        <div class="kv"><span>昨日进蜜 / 耗蜜</span><b id="honey-flow">— / —</b></div>
+        <div class="kv" title="蜂数相对已造巢脾的承载力。蜂多脾少会促使工蜂造新脾，进一步拥挤则引发分蜂。"><span>拥挤度</span><b id="crowding-val">—</b></div>
+        <div class="kv"><span>在野外采集</span><b id="field-count">0 只</b></div></section>
+      <section><h3>巢温</h3>
+        <div class="temp-track"><div class="temp-ideal"></div><div class="temp-needle" id="temp-needle"></div></div>
+        <div class="kv"><span>巢内温度</span><b id="hive-temp">34.8 °C</b></div><div class="kv"><span>扇风工蜂</span><b id="fanner-count">0</b></div></section>
+      <section><h3>蜂王</h3>
+        <div class="kv"><span>状态</span><b id="queen-state">已交尾</b></div><div class="kv"><span>日龄</span><b id="queen-age">0 天</b></div><div class="kv"><span>产卵</span><b id="queen-lay">0 粒/日</b></div><div class="kv"><span>交尾雄蜂</span><b id="queen-mates">0 只</b></div><div class="kv"><span>蜂王信息素</span><b id="qmp-level">100%</b></div></section>
+      <section><h3>采集</h3>
+        <div class="kv"><span>今日出勤</span><b id="trips-today">0 架次</b></div><div class="kv"><span>访花次数</span><b id="visits-total">0</b></div><div class="kv"><span>摇摆舞</span><b id="dance-count">0 次</b></div><div class="kv"><span>已知蜜源</span><b id="known-patches">0 处</b></div></section>
+    </aside>
 
-    <!-- 帮助 -->
-    <button id="help-btn" title="说明">?</button>
-    <div id="help-modal" hidden>
-      <div class="help-inner">
-        <button class="close" id="help-close">×</button>
-        <h2>蜜蜂王国 · 模拟说明</h2>
-        <div class="help-cols" id="help-body"></div>
+    <!-- 右：干预 -->
+    <aside id="panel-right" class="panel lg-card hi" hidden>
+      <section><h3>事件</h3><div class="grid">
+        <button class="lg-pill" id="ev-flowers">播撒花丛</button><button class="lg-pill" id="ev-rain">切换降雨</button><button class="lg-pill" id="ev-hornet">胡蜂入侵</button><button class="lg-pill" id="ev-swarm">诱发分蜂</button><button class="lg-pill" id="ev-queenless">失王</button><button class="lg-pill" id="ev-harvest">取蜜</button></div></section>
+      <section><h3>跳转季节</h3><div class="lg-seg wide" id="season-btns"><button data-day="118" class="on">春</button><button data-day="196">夏</button><button data-day="284">秋</button><button data-day="12">冬</button></div></section>
+      <section><h3>蜜源分布</h3><div id="patch-list"></div></section>
+      <section><h3>图层</h3>
+        <label class="chk"><input type="checkbox" id="tg-dance" checked><span>摇摆舞光迹</span></label>
+        <label class="chk"><input type="checkbox" id="tg-trail"><span>选中蜜蜂的飞行轨迹</span></label>
+        <label class="chk"><input type="checkbox" id="tg-pheromone"><span>信息素场</span></label>
+        <label class="chk"><input type="checkbox" id="tg-cellinfo" checked><span>巢房内容</span></label>
+        <label class="chk"><input type="checkbox" id="tg-labels"><span>场景标注</span></label>
+        <label class="chk"><input type="checkbox" id="tg-wall"><span>合上蜂箱前壁</span></label></section>
+      <section><h3>画面</h3>
+        <div class="lg-seg wide" id="quality-btns"><button data-q="low">低</button><button data-q="medium">中</button><button data-q="high">高</button><button data-q="ultra">极致</button></div>
+        <div class="meter-row"><span>景深</span><input type="range" id="rg-dof" min="0" max="2" step=".05" value="1"></div>
+        <div class="meter-row"><span>音量</span><input type="range" id="rg-vol" min="0" max="1" step=".02"></div>
+        <div class="kv"><span>帧率</span><b id="fps">—</b></div></section>
+    </aside>
+
+    <!-- 个体档案 -->
+    <div id="inspector" class="lg-card hi" hidden>
+      <div class="ic-head"><div><b id="ic-name">工蜂 #0</b><em id="ic-caste">Apis mellifera</em></div><button class="lg-pill icon" id="ic-close" title="关闭">×</button></div>
+      <div class="ic-grid"><div><span>日龄</span><b id="ic-age">—</b></div><div><span>职务</span><b id="ic-task">—</b></div><div><span>行为</span><b id="ic-state">—</b></div><div><span>蜜囊</span><b id="ic-nectar">—</b></div><div><span>花粉筐</span><b id="ic-pollen">—</b></div><div><span>里程</span><b id="ic-dist">—</b></div></div>
+      <div class="ic-act"><button class="lg-pill" id="btn-follow">跟随</button><button class="lg-pill primary" id="ic-pilot"><svg><use href="#i-bee" /></svg>化身她</button></div>
+    </div>
+
+    <!-- 底部：镜头 -->
+    <nav id="dock" class="lg-card hi">
+      <div class="lg-seg" id="camera-btns"><button data-cam="overview" class="on">全景</button><button data-cam="hive">巢脾</button><button data-cam="entrance">巢门</button><button data-cam="dance">舞池</button><button data-cam="queen">蜂王</button><button data-cam="field">花田</button><button data-cam="dca">交尾场</button></div>
+      <button class="lg-pill" id="btn-film"><svg><use href="#i-film" /></svg>纪录片</button>
+      <button class="lg-pill primary" id="btn-pilot"><svg><use href="#i-bee" /></svg>化身工蜂</button>
+    </nav>
+    <ul id="log-list"></ul>
+    <div id="caption"></div>
+    <button class="lg-pill" id="film-exit">退出纪录片</button>
+
+    <!-- 化身工蜂 HUD -->
+    <div id="pilot" hidden>
+      <div id="p-task" class="lg-card hi"><em id="p-stat"></em><b id="p-goal"></b></div>
+      <div id="p-gauges" class="lg-card hi">
+        <div class="meter-row"><span>蜜囊</span><div class="lg-meter"><i id="p-nectar"></i></div><b id="p-nectar-v">0</b></div>
+        <div class="meter-row"><span>花粉筐</span><div class="lg-meter"><i id="p-pollen"></i></div><b id="p-pollen-v">0</b></div>
+        <div class="meter-row"><span>体力</span><div class="lg-meter"><i id="p-energy"></i></div><b><i id="p-speed">0</i> km/h</b></div>
+      </div>
+      <div id="p-tip"></div>
+      <div id="p-keys"><kbd>W A S D</kbd> 飞行 <kbd>鼠标</kbd> 转向 <kbd>空格</kbd> 升 <kbd>C</kbd> 降 <kbd>Shift</kbd> 冲刺 <kbd>E</kbd> 落花 / 归巢 <button class="lg-pill" id="p-vision"><kbd>V</kbd> 蜜蜂视觉</button><button class="lg-pill" id="p-exit"><kbd>Q</kbd> 离开</button></div>
+      <div class="mk" id="m-home" hidden><svg><use href="#i-home" /></svg><span></span></div>
+      <div class="mk" id="m-flower" hidden><svg><use href="#i-flower" /></svg><span></span></div>
+      <div id="m-target" hidden></div>
+      <div id="dance-game" class="lg-card hi" hidden>
+        <h3>摇摆舞</h3>
+        <div class="dg">
+          <svg viewBox="0 0 120 120" class="map"><circle cx="60" cy="60" r="52" class="ring"/><path id="dg-arc" class="arc"/><text x="60" y="6">北</text><g id="dg-sun"><line x1="60" y1="60" x2="60" y2="20" class="sl"/><circle cx="60" cy="13" r="6" class="sun"/></g><g id="dg-flower"><line x1="60" y1="60" x2="60" y2="20" class="fl"/><circle cx="60" cy="13" r="5" class="flw"/></g><path d="M60 52l7 4v8l-7 4-7-4v-8z" class="hv"/></svg>
+          <svg viewBox="0 0 220 220" class="dial"><circle cx="110" cy="110" r="92" class="ring"/><path d="M110 18v12M202 110h-12M110 202v-12M18 110h12" class="tick"/><text x="110" y="12">上（太阳）</text><g id="dg-needle"><path d="M110 172V48M98 62l12-16 12 16" class="nd"/></g></svg>
+        </div>
+        <p id="dg-text"></p>
+        <div class="runs"><i id="dg-run0"></i><i id="dg-run1"></i><i id="dg-run2"></i></div>
+        <p class="k"><kbd>A</kbd> <kbd>D</kbd> 转向 · <kbd>Shift</kbd> 微调 · <kbd>空格</kbd> 起舞</p>
       </div>
     </div>
+
+    <div id="toast" class="lg-card hi"></div>
+    <div id="fade"></div>
+
+    <div id="help-modal" hidden><div class="help-inner lg-card hi"><button class="lg-pill icon close" id="help-close">×</button><h2>蜜蜂王国 · 说明</h2><div class="help-cols" id="help-body"></div></div></div>
   </div>
-
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>

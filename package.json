@@ -1,7 +1,7 @@
 {
   "name": "bee-kingdom-simulator",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "type": "module",
   "description": "蜜蜂王国模拟器 - Three.js 蜂群生态模拟",
   "scripts": {
